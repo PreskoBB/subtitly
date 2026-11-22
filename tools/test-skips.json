@@ -1,0 +1,33 @@
+{
+  "note": "Tests that may skip on CI because they are opt-in runs, never because a tool is missing (tools/test-all.mjs fails CI on any other skip). file and test are regular expressions.",
+  "optIn": [
+    {
+      "file": "^packages/core/test/search-find\\.test\\.ts$",
+      "test": "breakdance\\.avi",
+      "why": "needs the 12.9 MB OpenSubtitles test file, which is not in the repository"
+    },
+    {
+      "file": "^packages/helper/test/screenshots\\.test\\.ts$",
+      "why": "the screenshot run, SUBTITLY_SHOTS=1"
+    },
+    {
+      "file": "^packages/extension/test/extension\\.e2e\\.test\\.ts$",
+      "test": "LIVE",
+      "why": "real streaming pages, SUBTITLY_E2E_LIVE_URL / a live site on purpose"
+    },
+    {
+      "file": "^packages/extension/test/extension\\.e2e\\.test\\.ts$",
+      "test": "costs money",
+      "why": "a real paid call, SUBTITLY_E2E_PAID=1"
+    },
+    {
+      "file": "^packages/core/test/search-(find|sync)\\.test\\.ts$",
+      "test": "real video|real clips",
+      "why": "needs the private film clips (bakeoff/media), which are not in the repository"
+    },
+    {
+      "file": "^packages/helper/test/vlc-headless\\.test\\.ts$",
+      "why": "needs VLC 3 and a private film clip (bakeoff/media); packages/app/scripts/vlc-token-check.mjs is the VLC check without the clip"
+    }
+  ]
+}

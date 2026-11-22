@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+  <title>Subtitly</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <!-- Subtitles over any player: a transparent window of Subtitly that the mouse goes through, except the small handle. -->
+  <div id="stage" class="stage">
+    <div id="handle" class="handle" role="toolbar" hidden></div>
+    <div id="hint" class="hint" hidden></div>
+    <div id="pill" class="pill" hidden></div>
+    <div id="cues" class="cues" aria-live="off"></div>
+    <div id="note" class="note" hidden></div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

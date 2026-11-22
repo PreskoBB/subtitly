@@ -1,0 +1,13 @@
+# The repository stores text with LF line endings, whatever the checkout: Windows checkouts (core.autocrlf) must not
+# change bytes that tests, signatures and embedded scripts check (CI runs on a Windows runner).
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.jpg binary
+*.sig binary
+*.exe binary
+*.xpi binary
+*.zip binary
+*.pem binary
+# test fixtures are compared byte for byte (signed checksum lists, recorded data)
+**/test/fixtures/** -text

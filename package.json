@@ -1,0 +1,33 @@
+{
+  "name": "subtitly",
+  "version": "0.2.6",
+  "private": true,
+  "description": "One-click AI subtitles in any language for any video. Monorepo root.",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node tools/version.mjs bump && node packages/app/scripts/fetch-ffmpeg.mjs && npm run build -w @subtitly/core && npm run build -w @subtitly/helper && npm run build -w @subtitly/extension && npm run build -w @subtitly/app",
+    "build:release": "node tools/version.mjs stamp && node packages/app/scripts/fetch-ffmpeg.mjs && npm run build -w @subtitly/core && npm run build -w @subtitly/helper && npm run build -w @subtitly/extension && npm run build -w @subtitly/app",
+    "test": "node tools/test-all.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "subtitly": "node packages/core/dist/node/cli.js",
+    "app": "npm run start -w @subtitly/app",
+    "version": "node tools/version.mjs show"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "~5.9.3",
+    "vitest": "^5.0.4"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PreskoBB/subtitly.git"
+  },
+  "homepage": "https://presko.dev/subtitly/"
+}

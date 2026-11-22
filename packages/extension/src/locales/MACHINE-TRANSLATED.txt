@@ -1,0 +1,15 @@
+These tables were machine-translated from en.js with Gemini (gemini-3.8-flash) on 2026-10-17: es, fr, de, it, pt, pl, ro, ru, uk, tr, kk, cs, nl, el.
+They were not reviewed by a native speaker. English is the source; Bulgarian (bg.js) was written by hand.
+Regenerate with: node tools/translate-locales.mjs (see the top of that file).
+
+Added by hand after that run (also not reviewed by a native speaker; en.js and bg.js are the sources, the other fourteen were written by the same assistant, not the tool, and the tool would overwrite them):
+popup.err.generic, popup.err.streamFetch, popup.err.unreadable, popup.err.diskFull, popup.version.updateExt, popup.version.updateApp, popup.trust.verified, popup.trust.unchecked, popup.trust.mismatchOnline, popup.trust.mismatchListen, popup.trust.verifiedPeers, popup.trust.uncheckedApp, popup.trust.mismatchPeers, popup.step.sync, timing.matchedSound, timing.matchedSoundMoved.
+
+Added by hand for 0.2.0 (machine translation by the assistant, NOT reviewed by a native speaker; please review): popup.err.drm, popup.drmNote, popup.err.ytCaptions, popup.path.auto, popup.videoChanged, popup.err.pair, popup.pairHint.
+
+Added by hand for 0.2.3 (machine translation by the assistant, NOT reviewed by a native speaker; please review): popup.err.localAddress, popup.err.liveStream.
+German (de.js) uses the formal Sie throughout since 0.2.4 (rewritten by the assistant, NOT reviewed by a native speaker).
+
+Added by hand for 0.2.4 (machine translation by the assistant, NOT reviewed by a native speaker; please review): popup.app.blocked; popup.err.unreachable and popup.err.tooLong (the window's own wording for each language); confirm.higher.
+
+Added by hand for 0.2.5 (by the assistant, NOT reviewed by a native speaker; please review): confirm.atMost ("at most" price shown with every paid question, BUG-213); popup.err.overBudget (the window's own wording).

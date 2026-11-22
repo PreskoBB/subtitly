@@ -1,0 +1,253 @@
+# Release. A tag like v0.2.5 on the public repository builds, tests and publishes one GitHub Release:
+#   Subtitly-Setup.exe (Windows, one click, per user) + its blockmap + latest.yml (the update feed of the app)
+#   Subtitly-x86_64.AppImage (Linux) + latest-linux.yml
+#   Subtitly-extension-chromium.zip (the optional browser extension for Chrome, Edge, Brave, Opera, Vivaldi; every
+#     browser, Firefox included, also works through the app's overlay, so there is no Firefox add-on)
+#   ffmpeg-source-<version>.tar.gz + ffmpeg-build-info.txt: the exact source and build configuration of the FFmpeg that
+#     ships inside the app (LGPL; copied from the repository's deps-ffmpeg-<version> release, checked by SHA-256)
+#   SHA256SUMS.txt, and the release text from CHANGELOG.md.
+#
+#   git tag v0.2.5 && git push origin v0.2.5     (the tag must equal version.json: 0.2.5)
+#
+# Before anything is published, on a fresh Windows runner: every test suite, the installer installed, started, walked
+# and uninstalled (verify-installer), an upgrade from the previous release (upgrade-test), and a real self-update of the
+# installed app to a next version served locally (update-e2e); on a fresh Ubuntu runner the same self-update of the
+# AppImage (update-e2e-linux). Nothing is published from any other repository, and a manual run (Actions > Release > Run
+# workflow) never publishes: it is the full test on a branch.
+#
+# The release is created as a DRAFT. The app only takes an update whose latest.yml / latest-linux.yml is signed with the
+# Subtitly release key, whose private half never leaves the owner's PC (never a CI secret). There, one command signs the
+# draft's feeds, uploads latest.yml.sig and latest-linux.yml.sig and publishes it (docs/RELEASING.md):
+#   node tools/sign-release.mjs --release v0.2.5
+# Drafts are invisible to installed copies, so none of them ever sees the release unsigned.
+# The Windows installer is not code-signed yet (docs/CODE-SIGNING.md): SmartScreen shows "More info" > "Run anyway" once.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Release (tag) of this repository whose Subtitly-Setup.exe is the older version for the upgrade test; empty = the latest release"
+        required: false
+        default: ""
+      tests:
+        description: "Run the test suites first (a tag always does; off only to iterate on the installer steps)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  PUBLIC_REPOSITORY: PreskoBB/subtitly
+
+jobs:
+  windows:
+    name: Windows installer, tests, install / upgrade / update
+    runs-on: windows-latest
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    # bash, not the default pwsh: PowerShell 7 hands its PSModulePath to every child process, and then Windows
+    # PowerShell 5.1 (DPAPI for the key, the installer's process check) cannot load its own modules
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # the repository's .npmrc names a cache folder of the maintainer's PC: the runner uses its own
+      - name: npm cache on the runner
+        shell: bash
+        run: echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Version (version.json; a tag must match it)
+        id: v
+        shell: bash
+        run: |
+          version=$(node -e "const v=require('./version.json');console.log([v.major,v.minor,v.build].join('.'))")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "next=$(node -e "const v=require('./version.json');console.log([v.major,v.minor,v.build+1].join('.'))")" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then echo "tag $GITHUB_REF_NAME does not match version.json ($version)"; exit 1; fi
+          node tools/version.mjs notes "$version" > /dev/null || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+      - run: npm ci
+      # FFmpeg comes from this repository's deps-ffmpeg-<version> release (packages/app/scripts/fetch-ffmpeg.mjs, SHA-256 pinned)
+      - name: Build core, helper, browser extension and app bundle (the committed version, no bump)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run build:release
+      - name: The app's own FFmpeg first on PATH (the tests run the ffmpeg and ffprobe that ship)
+        if: github.event_name != 'workflow_dispatch' || inputs.tests
+        run: |
+          ff="$GITHUB_WORKSPACE\\packages\\app\\bin\\ffmpeg\\win32\\bin"
+          echo "$ff" >> "$GITHUB_PATH"
+          echo "SUBTITLY_TEST_FFMPEG=$ff\\ffmpeg.exe" >> "$GITHUB_ENV"
+      # the installer's yt-dlp, fetched before the tests: a helper test runs it on a dead address
+      - name: yt-dlp for the installer and the tests (checked against the release's SHA2-256SUMS)
+        run: node packages/app/scripts/fetch-ytdlp.mjs --platform win32
+      - name: Tests (core, helper, extension, app)
+        if: github.event_name != 'workflow_dispatch' || inputs.tests
+        run: |
+          ffmpeg -hide_banner -version | head -1 && ffprobe -hide_banner -version | head -1
+          npm test
+      - name: The media-session reader, compiled from native/media-session (MSVC on the runner; the committed copy never ships)
+        run: node packages/app/scripts/build-media-session.mjs
+      - name: Build the one-click installer
+        id: installer
+        working-directory: packages/app
+        run: npx electron-builder --win --publish never
+      - name: Install it silently, start it hidden, walk the wizard, uninstall it
+        env:
+          SUBTITLY_CHECK_DIR: ${{ runner.temp }}\subtitly-installer-check
+        run: node packages/app/scripts/verify-installer.mjs
+      - name: Keep this version's feed (the files the release publishes)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/feed/base"
+          cp dist-release/Subtitly-Setup.exe dist-release/Subtitly-Setup.exe.blockmap dist-release/latest.yml "$RUNNER_TEMP/feed/base/"
+          cat dist-release/latest.yml
+      - name: Chromium extension zip
+        shell: pwsh
+        run: Compress-Archive -Path packages/extension/dist/* -DestinationPath dist-release/Subtitly-extension-chromium.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            dist-release/Subtitly-Setup.exe
+            dist-release/Subtitly-Setup.exe.blockmap
+            dist-release/latest.yml
+            dist-release/Subtitly-extension-chromium.zip
+          if-no-files-found: error
+      - name: Upgrade test (from the previous release of this repository)
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="${{ inputs.baseline }}"
+          if [ -z "$base" ]; then base=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 30 --json tagName,isLatest,isPrerelease --jq '[.[] | select((.tagName | test("^(v|baseline-)")) and (.isPrerelease | not))] | ([.[] | select(.isLatest)] + .)[0].tagName // ""'); fi
+          if [ -z "$base" ] || [ "$base" = "$GITHUB_REF_NAME" ]; then echo "::notice::no earlier release to upgrade from: upgrade test skipped"; exit 0; fi
+          echo "upgrading from release $base"
+          gh release download "$base" --repo "$GITHUB_REPOSITORY" --pattern Subtitly-Setup.exe --dir "$RUNNER_TEMP/baseline" --clobber
+          node packages/app/scripts/upgrade-test.mjs "$RUNNER_TEMP/baseline/Subtitly-Setup.exe" dist-release/Subtitly-Setup.exe
+      - name: The next version (${{ steps.v.outputs.next }}), only for the update test
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        shell: bash
+        run: |
+          node tools/version.mjs set "${{ steps.v.outputs.next }}"
+          npm run build -w @subtitly/helper
+          npm run build -w @subtitly/app
+          (cd packages/app && npx electron-builder --win --publish never --config.directories.output=../../dist-next)
+          mkdir -p "$RUNNER_TEMP/feed/next"
+          cp dist-next/Subtitly-Setup.exe dist-next/Subtitly-Setup.exe.blockmap dist-next/latest.yml "$RUNNER_TEMP/feed/next/"
+          git checkout -- version.json packages
+      - name: Update test (the installed app updates itself to the next version, on quit and on "Restart to update")
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node packages/app/scripts/update-e2e.mjs "${{ runner.temp }}\feed\base" "${{ runner.temp }}\feed\next"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-evidence
+          path: packages/app/screenshots/
+          if-no-files-found: ignore
+
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # the repository's .npmrc names a cache folder of the maintainer's PC: the runner uses its own
+      - name: npm cache on the runner
+        shell: bash
+        run: echo "npm_config_cache=$RUNNER_TEMP/npm-cache" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Version (a tag must match version.json)
+        id: v
+        shell: bash
+        run: |
+          version=$(node -e "const v=require('./version.json');console.log([v.major,v.minor,v.build].join('.'))")
+          echo "next=$(node -e "const v=require('./version.json');console.log([v.major,v.minor,v.build+1].join('.'))")" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then echo "tag $GITHUB_REF_NAME does not match version.json ($version)"; exit 1; fi
+      - run: npm ci
+      - name: Build (the committed version, no bump)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run build:release
+      - name: yt-dlp for the AppImage (checked against the release's SHA2-256SUMS)
+        run: node packages/app/scripts/fetch-ytdlp.mjs --platform linux
+      - name: Build the AppImage
+        working-directory: packages/app
+        run: npx electron-builder --linux --publish never
+      - name: Check the AppImage (update feed, yt-dlp, FFmpeg, the app runs as yt-dlp's JavaScript runtime) and yt-dlp's self-update
+        run: node packages/app/scripts/check-appimage.mjs dist-release/Subtitly-x86_64.AppImage
+      - name: What a person's desktop has to run an AppImage (FUSE 2) and a screen for the hidden app (Xvfb)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2 xvfb > /dev/null
+      - name: The next version (${{ steps.v.outputs.next }}), only for the update test
+        id: next
+        shell: bash
+        run: |
+          node tools/version.mjs set "${{ steps.v.outputs.next }}"
+          npm run build -w @subtitly/helper
+          npm run build -w @subtitly/app
+          (cd packages/app && npx electron-builder --linux --publish never --config.directories.output=../../dist-next)
+          mkdir -p "$RUNNER_TEMP/feed-linux/next"
+          cp dist-next/Subtitly-x86_64.AppImage dist-next/latest-linux.yml "$RUNNER_TEMP/feed-linux/next/"
+          git checkout -- version.json packages
+      - name: Update test (the running AppImage updates itself to the next version, on quit and on "Restart to update")
+        run: xvfb-run -a node packages/app/scripts/update-e2e-linux.mjs dist-release/Subtitly-x86_64.AppImage "$RUNNER_TEMP/feed-linux/next"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: |
+            dist-release/Subtitly-x86_64.AppImage
+            dist-release/latest-linux.yml
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: [windows, linux]
+    # only a tag of the public repository publishes; a manual run or the private repository only tests
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'PreskoBB/subtitly'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: The exact FFmpeg source and build configuration of what ships (LGPL), from this repository's deps release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packages/app/scripts/fetch-ffmpeg.mjs --source --out artifacts
+      - name: SHA256SUMS.txt and the release text
+        shell: bash
+        run: |
+          cd artifacts
+          sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+          cd ..
+          node tools/version.mjs notes "${{ needs.windows.outputs.version }}" > notes.md
+          printf '\n\n**Windows:** download `Subtitly-Setup.exe` and run it. It is not code-signed yet, so Windows SmartScreen may say it protected your PC: click **More info**, then **Run anyway**. The app then updates itself.\n**Linux:** download `Subtitly-x86_64.AppImage`, make it executable (`chmod +x`) and run it.\nCheck a download against `SHA256SUMS.txt` with `sha256sum -c SHA256SUMS.txt --ignore-missing`.\n' >> notes.md
+      - name: Create the release as a draft (signed and published from the owner's PC with tools/sign-release.mjs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l artifacts
+          gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --title "Subtitly ${{ needs.windows.outputs.version }}" --notes-file notes.md --draft
+          echo "::notice::draft release $GITHUB_REF_NAME created: sign and publish it with  node tools/sign-release.mjs --release $GITHUB_REF_NAME"

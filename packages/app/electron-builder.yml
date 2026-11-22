@@ -1,0 +1,122 @@
+# Subtitly installers. Built by .github/workflows/release.yml (Windows NSIS + Linux AppImage); `npm run dist` builds
+# the one for the current system into <repo>/dist-release.
+appId: com.subtitly.app
+# The packaged app is called Subtitly, not after the workspace package (@subtitly/app): the one-click installer names the
+# install folder after it (%LOCALAPPDATA%\Programs\Subtitly; 0.1.x used ...\@subtitlyapp, see build/installer.nsh) and
+# electron-updater its cache folder (%LOCALAPPDATA%\subtitly-updater).
+extraMetadata:
+  name: Subtitly
+# electron is hoisted to the repo root, where electron-builder cannot see its exact version: keep this equal to node_modules/electron
+electronVersion: 44.7.2
+productName: Subtitly
+copyright: Copyright (c) 2026 PreskoBB
+directories:
+  output: ../../dist-release
+  buildResources: build
+files:
+  - dist/**
+  - ui/**
+  - assets/**
+  - "!**/*.map"
+  # editor caches never ship
+  - "!**/.impeccable/**"
+extraResources:
+  # the VLC menu entry and interface script, copied into VLC's folder by the first-run setup
+  - from: ../vlc
+    to: vlc
+    filter: ["subtitly.lua", "subtitly_intf.lua", "subtitly_shared.lua"]
+  # the unpacked browser extension for Chromium browsers ("Load unpacked" points here); there is no Firefox build:
+  # Firefox, like every browser, goes through the overlay
+  - from: ../extension/dist
+    to: extension
+  # yt-dlp (fetched by the release workflow into bin/)
+  - from: bin
+    to: bin
+    filter: ["yt-dlp*"]
+compression: maximum
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  # the app never needs administrator rights
+  requestedExecutionLevel: asInvoker
+  # ffmpeg + ffprobe: one pinned LGPL build (scripts/fetch-ffmpeg.mjs), programs and their DLLs in resources/ffmpeg/bin
+  extraResources:
+    - from: bin/ffmpeg/win32
+      to: ffmpeg
+    # the media-session reader (the overlay), compiled from native/media-session by scripts/build-media-session.mjs
+    # (never the development copy committed in native/media-session/bin)
+    - from: bin/subtitly-media-session.exe
+      to: bin/subtitly-media-session.exe
+  files:
+    # not part of the app itself: yt-dlp ships once, in resources/bin; the rest are build and test files
+    - "!bin/**"
+    - "!scripts/**"
+    - "!screenshots/**"
+    - "!test/**"
+    - "!src/**"
+    - "!build/**"
+    - "!*.config.ts"
+    - "!tsconfig.json"
+    - "!electron-builder.yml"
+nsis:
+  # One click, for the current user only: no admin prompt, no wizard pages, no folder choice. The installer copies the
+  # app to %LOCALAPPDATA%\Programs\Subtitly, adds a Start menu entry and starts the app, which opens its own
+  # first-run setup. Uninstall is in Windows Settings > Apps (or "Uninstall Subtitly" next to the app).
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: false
+  runAfterFinish: true
+  # The installer speaks English only, whatever Windows is set to (electron-builder's default is a multi-language installer
+  # that follows Windows), and the product name is never translated: Subtitly in the title, the Start menu and Apps & features.
+  unicode: true
+  multiLanguageInstaller: false
+  language: "1033"
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  shortcutName: Subtitly
+  artifactName: Subtitly-Setup.exe
+  uninstallDisplayName: Subtitly
+  # the person's settings, key and subtitles history stay when the app is removed
+  deleteAppDataOnUninstall: false
+  # updates download only the changed blocks of the installer (electron-updater's blockmap), else the whole file
+  differentialPackage: true
+  # moves a 0.1.x install to the new folder, re-points the right-click and start-with-Windows entries, removes them on uninstall
+  include: build/installer.nsh
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+  icon: build/icon.png
+  category: AudioVideo
+  synopsis: Subtitles for any video, in your language
+  # no version in the name: the stable link .../releases/latest/download/Subtitly-x86_64.AppImage always works, and the
+  # AppImage updater replaces a file whose name has no version in place
+  artifactName: Subtitly-x86_64.AppImage
+  executableName: subtitly
+  # ffmpeg + ffprobe: the same pinned LGPL build, resources/ffmpeg/bin with its libraries in resources/ffmpeg/lib
+  extraResources:
+    - from: bin/ffmpeg/linux
+      to: ffmpeg
+  files:
+    # not part of the app itself: yt-dlp ships once, in resources/bin; the rest are build and test files
+    - "!bin/**"
+    - "!scripts/**"
+    - "!screenshots/**"
+    - "!test/**"
+    - "!src/**"
+    - "!build/**"
+    - "!*.config.ts"
+    - "!tsconfig.json"
+    - "!electron-builder.yml"
+# Updates come from the GitHub Releases of the public repository: electron-builder writes app-update.yml into the app and
+# latest.yml / latest-linux.yml (+ blockmaps) next to the installers; the release workflow uploads them (--publish never
+# here: nothing is uploaded by electron-builder itself). No publisherName: the builds are not code-signed yet, and
+# electron-updater checks a signature only when one is named (docs/CODE-SIGNING.md).
+publish:
+  provider: github
+  owner: PreskoBB
+  repo: subtitly
+  releaseType: release

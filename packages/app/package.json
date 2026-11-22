@@ -1,0 +1,32 @@
+{
+  "name": "@subtitly/app",
+  "productName": "Subtitly",
+  "version": "0.2.6",
+  "description": "Subtitly: subtitles for any video, in your language.",
+  "author": "Subtitly",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && electron .",
+    "test": "vitest run",
+    "pack": "node ../../tools/version.mjs bump && npm run build -w @subtitly/core && npm run build -w @subtitly/helper && npm run build -w @subtitly/extension && node scripts/build.mjs && node scripts/fetch-ytdlp.mjs && node scripts/fetch-ffmpeg.mjs && node scripts/build-media-session.mjs && electron-builder --dir --publish never",
+    "dist": "node ../../tools/version.mjs bump && npm run build -w @subtitly/core && npm run build -w @subtitly/helper && npm run build -w @subtitly/extension && node scripts/build.mjs && node scripts/fetch-ytdlp.mjs && node scripts/fetch-ffmpeg.mjs && node scripts/build-media-session.mjs && electron-builder --publish never",
+    "fetch-ytdlp": "node scripts/fetch-ytdlp.mjs",
+    "verify-installer": "node scripts/verify-installer.mjs",
+    "fetch-ffmpeg": "node scripts/fetch-ffmpeg.mjs"
+  },
+  "devDependencies": {
+    "@subtitly/core": "*",
+    "@subtitly/helper": "*",
+    "electron": "^44.7.2",
+    "electron-builder": "^26.15.3",
+    "electron-updater": "^6.8.11",
+    "esbuild": "^0.28.2",
+    "js-yaml": "^4.3.2",
+    "playwright-core": "^1.64.1"
+  }
+}

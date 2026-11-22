@@ -1,0 +1,15 @@
+secrets/
+node_modules/
+dist/
+*.log
+bakeoff/media/
+.tmp/
+.subtitly-work/
+dist-release/
+packages/app/bin/yt-dlp*
+dist-firefox/
+*.xpi
+*.pem
+packages/app/bin/
+# the app's copy of the window's pages: made from packages/helper/ui by packages/app/scripts/build.mjs at every build
+packages/app/ui/

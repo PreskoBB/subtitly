@@ -1,0 +1,38 @@
+{
+  "name": "@subtitly/core",
+  "version": "0.2.6",
+  "description": "Subtitly core: subtitle formats, cue building, post-processing, translation and ASR plumbing. Pure pipeline runs in browsers and Node; ./node holds ffmpeg, files and the dev CLI.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "default": "./dist/node/index.js"
+    }
+  },
+  "bin": {
+    "subtitly": "./dist/node/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "typecheck:pure": "tsc -p tsconfig.pure.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck:pure",
+    "build": "npm run clean && npm run typecheck:pure && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
