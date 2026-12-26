@@ -468,6 +468,7 @@
   "overlay.show": "Mostrar",
   "overlay.hoverHint": "Pasa el ratón aquí para el ajuste y el tamaño",
   "overlay.uncertainHint": "El ajuste puede no ser exacto: usa Antes / Después",
+  "overlay.jumpHint": "¿Subtítulos adelantados? Pausa y reproduce una vez.",
   "overlay.confirm": "Se encontraron subtítulos para «{title}». ¿Es lo que estás viendo?",
   "overlay.yesShow": "Sí, mostrar",
   "overlay.no": "No",

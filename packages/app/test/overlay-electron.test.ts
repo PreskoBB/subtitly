@@ -385,6 +385,26 @@ describe.runIf(process.platform === "win32" && !notLaunchable)("overlay mode in 
     expect(await cardText()).toContain("Don't offer for Firefox");
   });
 
+  it("Firefox after a jump: the handle says how to set early subtitles right, once per video; Chrome needs no such word (issue 2)", { timeout: 40_000 }, async () => {
+    const at = (appId: string, title: string, pos: number) => ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: appId, sessions: [{ app: appId, title, artist: "", album: "", status: "playing", rate: 1, pos, end: 90 * 60_000, upd: Date.now(), recv: Date.now() }] })})`);
+    const none = () => ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: "", sessions: [] })})`);
+    const hint = "Subtitles early? Pause and play once.";
+    for (const [name, appId, says] of [["Firefox", "308046B0AF4A39CB", hint], ["Chrome", "Chrome", "Timing may be off: use Earlier / Later"]] as const) {
+      await none();
+      await at(appId, `Jumping Film ${name}`, 0);
+      await sleep(300);
+      await ov(`o.useFile(${JSON.stringify(srt)})`);
+      expect(await until(async () => (await ui()).hint === "Timing may be off: use Earlier / Later"), name).toBe(true);
+      // the clock going on, or a correction by a second, is no jump
+      await at(appId, `Jumping Film ${name}`, 2000);
+      await sleep(200);
+      expect((await ui()).hint, name).toBe("Timing may be off: use Earlier / Later");
+      await at(appId, `Jumping Film ${name}`, 60_000);
+      await sleep(400);
+      expect(await ui(), name).toMatchObject({ handle: true, hint: says });
+    }
+  });
+
   it("an ignored card is no answer: it comes back when the video is played or opened again, three times at most; its x is final", { timeout: 60_000 }, async () => {
     const film = (status: string) => state({ title: "Ignored Film Title", status, upd: Date.now() });
     const none = () => ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: "", sessions: [] })})`);

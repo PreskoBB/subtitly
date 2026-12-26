@@ -191,6 +191,24 @@ describe("loadOpenRouterKey", () => {
   });
 });
 
+describe.skipIf(!hasFfmpeg)("subtitle files ffmpeg converts, saved in an old encoding (it reads only UTF-8 and stopped there)", () => {
+  /** Bulgarian as old programs saved it: windows-1251. */
+  const cp1251 = (s: string): Buffer => Buffer.from([...s].map((c) => (/[А-я]/.test(c) ? c.charCodeAt(0) - 0x410 + 0xc0 : c.charCodeAt(0))));
+  const lines = ["Не знам за какво говориш.", "Какво искаш от мен?", "Нищо.", "Тогава си ходи."];
+  const files: Record<string, string> = {
+    "old.sub": lines.map((l, i) => `{${i * 100 + 25}}{${i * 100 + 75}}${l}\n`).join(""),
+    "old.ass": `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${lines.map((l, i) => `Dialogue: 0,0:00:0${i * 2}.00,0:00:0${i * 2 + 1}.00,Default,,0,0,0,,${l}\n`).join("")}`,
+    "old.smi": `<SAMI>\n<BODY>\n${lines.map((l, i) => `<SYNC Start=${i * 2000}><P Class=BGCC>${l}\n<SYNC Start=${i * 2000 + 1000}><P Class=BGCC>&nbsp;\n`).join("")}</BODY>\n</SAMI>\n`,
+  };
+  it.each(Object.entries(files))("%s", async (name, text) => {
+    for (const [kind, bytes] of [["utf8", Buffer.from(text, "utf8")], ["cp1251", cp1251(text)]] as const) {
+      const f = join(dir, `${kind}-${name}`);
+      await writeFile(f, bytes);
+      expect((await readSubtitleFile(f)).map((c) => c.text), kind).toEqual(lines);
+    }
+  });
+});
+
 describe.skipIf(!hasFfmpeg)("ffmpeg integration", () => {
   const srt = writeSrt([
     { id: 1, start: 1000, end: 3000, text: "Здравей, свят." },

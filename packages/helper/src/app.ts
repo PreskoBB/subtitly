@@ -312,6 +312,7 @@ export async function startHelper(o: HelperOptions): Promise<HelperHandle> {
     async stop() {
       ytdlpUpdater.stop();
       prices.stop();
+      mediaSessions.appQuits();
       for (const j of jobs.list()) if (j.state === "running" || j.state === "queued") jobs.cancel(j.id);
       // every program a job started (yt-dlp and the ffmpeg it starts, ffmpeg for the sound) ends with the app, whole trees
       await killAllProcesses().catch(() => undefined);

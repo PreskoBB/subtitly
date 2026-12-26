@@ -6,9 +6,12 @@
 const SEASON_WORDS = "season|seasons|сезон|сез|staffel|saison|temporada|stagione|sezonul|sezon|säsong|seizoen|sezona";
 const EPISODE_WORDS = "episode|episodio|épisode|episod|episodul|ep|еп|епизод|серия|серија|folge|capítulo|capitulo|cap|puntata|bölüm|bolum|aflevering|avsnitt|odcinek|díl";
 
-const BOILER_PREFIX = /^(?:watch|stream|streaming|download|free|гледай|гледайте|гледане|свали|смотреть|смотри|ver|voir|ansehen|guarda)\s+(?:online\s+|free\s+|full\s+|the\s+)?/i;
+// what a site writes in front of a title. "Free" alone is not in it: Free Guy, Free Willy and Free Solo are films
+const BOILER_PREFIX = /^(?:(?:watch|stream|streaming|download|online|гледай|гледайте|гледане|свали|смотреть|смотри|ver|voir|ansehen|guarda)|free(?=\s+(?:online|full|hd|stream(?:ing)?|movies?|download)(?:\s|$)))\s+(?:online\s+|full\s+(?=(?:movies?|films?|episodes?|series|hd)(?:\s|$)))?/i;
 const BOILER_WORDS = "online|free|full movie|full episode|full series|hd|4k|1080p|720p|480p|watch|watch online|streaming|stream|download|subtitles|subs|sub|bg sub|bg subs|с бг суб|с бг субтитри|бг суб|бг субтитри|с превод|онлайн|безплатно|филм|сериал|епизод|гледай|субтитри|tv series|tv show";
 const BOILER_SUFFIX = new RegExp(`(?:[\\s,.:;|/-]+(?:${BOILER_WORDS}))+\\s*$`, "i");
+/** Words of that list a title may well end with: The Watch, Born Free. */
+const TITLE_END = /^(?:watch|free|stream)$/i;
 const SEPARATORS = /\s+[-–—|•·»«:]\s+|\s*[|•»«]\s*/;
 
 const clean = (s) =>
@@ -98,35 +101,101 @@ function stripMarkers(text) {
  * Season and episode written in the S/E style may be cut in two by the segment splitter below ("S2 · E8", "S02 - E08"):
  * write the first marker that has both numbers in one canonical piece, "S02E08", before anything is split.
  */
-function canonical(text) {
+function canonical(raw) {
+  // Bulgarian and Russian sites write the marker with their own letters: С01Е02
+  const text = raw.replace(/(?<![\p{L}\p{N}])С(\d{1,2})[\s._-]{0,2}Е(\d{1,3})(?!\d)/gu, "S$1E$2");
   const m = findMarker(text);
   if (!m || m.season === undefined || m.episode === undefined) return text;
   return `${text.slice(0, m.index)} S${pad2(m.season)}E${pad2(m.episode)} ${text.slice(m.index + m.length)}`;
 }
 
-function stripYear(text) {
-  let year;
-  const out = text
-    .replace(/[([{]\s*((?:19|20)\d{2})(?:\s*[-–]\s*(?:(?:19|20)\d{2})?)?\s*[)\]}]/g, (m, y) => {
-      year ??= +y;
-      return " ";
-    })
-    .replace(/(?<=[\s.-])((?:19|20)\d{2})\s*$/, (m, y) => {
-      year ??= +y;
-      return " ";
-    });
-  return { text: clean(out), year };
+const YEAR_IN_BRACKETS = /[([{]\s*((?:19|20)\d{2})(?:\s*[-–]\s*(?:(?:19|20)\d{2})?)?\s*[)\]}]/;
+
+/**
+ * The year out of a piece of a title, and what stands before and after it. A year in brackets is the film's; a bare one
+ * at the end may be the title's own (Wonder Woman 1984), and one in the future always is (Blade Runner 2049).
+ */
+function splitYear(text) {
+  const m = YEAR_IN_BRACKETS.exec(text);
+  if (m) return { before: clean(text.slice(0, m.index)), after: clean(text.slice(m.index + m[0].length).replace(new RegExp(YEAR_IN_BRACKETS, "g"), " ")), year: +m[1], bracketed: true };
+  const bare = /^(.*[\s.-])((?:19|20)\d{2})\s*$/.exec(text);
+  // ("Watch 1923": there the number is all the title there is)
+  if (bare && +bare[2] <= new Date().getFullYear() + 1 && `${clean(bare[1])} `.replace(BOILER_PREFIX, "") !== "") return { before: clean(bare[1]), after: "", year: +bare[2], bracketed: false };
+  return { before: clean(text), after: "", bracketed: false };
 }
 
-function cleanTitle(raw, siteNames) {
-  let t = clean(raw);
-  let year;
-  for (let i = 0; i < 5; i++) {
+/** The year anywhere in a text. */
+const yearIn = (text) => splitYear(text).year;
+
+/** A title without the picture's size and quality: "1920x1080", "720p", "[HD]". */
+function withoutQuality(text) {
+  return clean(text)
+    .replace(/(?<![\dA-Za-z])\d{3,4}\s*x\s*\d{3,4}(?![\dA-Za-z])/gi, " ")
+    .replace(/(?<![\dA-Za-z])(?:480|576|720|1080|1440|2160)p(?![A-Za-z])/gi, " ")
+    .replace(new RegExp(`[[({]\\s*(?:${BOILER_WORDS})?\\s*[\\])}]`, "gi"), " ");
+}
+
+/** Everything a site adds at the end of a title, taken off word by word: "Mr. Robot Watch Online Free" -> ["Mr. Robot", "Watch", "Online", "Free"]. */
+function boilerEnd(text) {
+  const m = BOILER_SUFFIX.exec(text);
+  return m ? [trimTitle(text.slice(0, m.index)), ...m[0].split(/[\s,.:;|/-]+/).filter(Boolean)] : [text];
+}
+
+/**
+ * One piece of a page's title -> the film's name and year, and the other names it could have. "Watch", "Free" and
+ * "Stream" are a site's words and also words of titles, so what is taken off or left on by guess is kept as another name.
+ * @param {boolean} sure the text around it shows that the page is a site's ("... Online Free", an episode's number): a "Watch" in front is then the site's
+ * @returns {{ title: string, year?: number, others: string[] }}
+ */
+function cleanTitle(raw, siteNames, sure = false) {
+  const text = clean(stripMarkers(withoutQuality(raw)));
+  const y = splitYear(text);
+  const others = [];
+  let year = y.year;
+  let t = y.before;
+  const yearNext = y.bracketed && !!trimTitle(t);
+  if (y.after) {
+    // "Free Guy (2021) Watch Online": what follows the year is the site speaking, or at most a second way to read the name
+    const [start, ...end] = boilerEnd(y.after.replace(BOILER_PREFIX, ""));
+    const rest = trimTitle(start.replace(new RegExp(`^(?:${BOILER_WORDS})$`, "i"), ""));
+    const isName = rest.length > 2 && !isCatalogue(rest);
+    if (!trimTitle(t)) t = y.after;
+    else if (isName) others.push(trimTitle(`${t} ${rest}`));
+    if (end.length || !isName) sure = true;
+  }
+  t = trimTitle(t);
+  if (y.year && !y.bracketed) others.push(trimTitle(text));
+  for (let i = 0; i < 4; i++) {
     const before = t;
-    t = t.replace(/(?<![\dA-Za-z])\d{3,4}\s*x\s*\d{3,4}(?![\dA-Za-z])/gi, " ").replace(/(?<![\dA-Za-z])(?:480|576|720|1080|1440|2160)p(?![A-Za-z])/gi, " ");
-    const y = stripYear(clean(stripMarkers(t)));
-    year ??= y.year;
-    t = trimTitle(y.text.replace(BOILER_PREFIX, "").replace(BOILER_SUFFIX, ""));
+    const prefix = BOILER_PREFIX.exec(t);
+    const [start, ...end] = boilerEnd(t);
+    if (end.length === 1 && TITLE_END.test(end[0]) && (yearNext || !prefix || isCatalogue(start.replace(BOILER_PREFIX, "")))) {
+      // "The Watch (2012)", "Night Watch": the word is the title's
+      if (start && start !== trimTitle(t.replace(BOILER_PREFIX, ""))) others.push(start);
+    } else if (end.length) {
+      if (TITLE_END.test(end[0]) && end.length > 1) others.push(trimTitle(`${start} ${end[0]}`.replace(BOILER_PREFIX, "")));
+      t = start;
+      sure = true;
+      // "The Matrix 1999 online": the year stood before the site's words
+      const again = year === undefined ? splitYear(t) : undefined;
+      if (again?.year) {
+        others.push(t.replace(BOILER_PREFIX, ""));
+        year = again.year;
+        t = again.before;
+      }
+    }
+    if (prefix) {
+      const without = trimTitle(t.replace(BOILER_PREFIX, ""));
+      // "Watch online X", "Download full movie X": more than one of a site's words
+      if (sure || /\S\s+\S/.test(prefix[0].trim()) || !without || isCatalogue(without)) {
+        if (without && t !== without) others.push(t);
+        t = without;
+      } else {
+        others.unshift(without);
+        break;
+      }
+    }
+    t = trimTitle(t);
     if (t === before) break;
   }
   // a site name glued to the title ("Mr. Robot StreamSite"): only when the site name is known
@@ -136,8 +205,10 @@ function cleanTitle(raw, siteNames) {
     if (re.test(t) && t.length > s.length + 2) t = trimTitle(t.replace(re, ""));
   }
   t = trimTitle(t);
-  // what is left of a site's slogan ("Watch Free Movies & Shows" -> "Movies & Shows") names no film
-  return { title: isCatalogue(t) ? "" : t, year };
+  // what is left of a site's slogan ("Watch Free Movies & Shows" -> "Movies & Shows") names no film; with a year right
+  // behind it in brackets it does ("The Watch (2012)", "TV (2001)")
+  const title = isCatalogue(t) && !yearNext && !/^the\s+(?:watch|stream)$/i.test(t) ? "" : t;
+  return { title, ...(year ? { year } : {}), others: title ? [...new Set(others)].filter((o) => o.length >= 2 && o !== title && !isCatalogue(o)) : [] };
 }
 
 // words a site uses for what it offers, never a title on their own ("Movies & Shows", "TV Series Online", "Филми и сериали")
@@ -168,6 +239,13 @@ const isSite = (seg, sites) => {
 
 /** One string ("Mr. Robot - Season 2 Episode 8 - StreamSite", "Mr. Robot S2:E8 - StreamSite") -> what it says. */
 export function parseTitleText(text, siteNames = []) {
+  const hit = readTitle(text, siteNames);
+  if (hit) delete hit.others;
+  return hit;
+}
+
+/** The same with `others`: more names the film could have, the likelier first. */
+function readTitle(text, siteNames = []) {
   const whole = clean(canonical(clean(text)));
   if (!whole) return null;
   const segs = whole.split(SEPARATORS).map(clean).filter(Boolean);
@@ -192,26 +270,41 @@ export function parseTitleText(text, siteNames = []) {
     const s = segs[seg];
     let before = s.slice(0, marker.index);
     const after = s.slice(marker.index + marker.length);
-    let c = cleanTitle(before, sites);
+    let c = cleanTitle(before, sites, true);
     // marker in a segment of its own ("Mr. Robot - Season 2 Episode 8"): the title is the segment before it
     if (!c.title) {
-      for (let j = seg - 1; j >= 0 && !c.title; j--) if (!isSite(segs[j], sites)) c = cleanTitle(segs[j], sites);
+      for (let j = seg - 1; j >= 0 && !c.title; j--) if (!isSite(segs[j], sites)) c = cleanTitle(segs[j], sites, true);
     }
     // marker first, title after ("S02E08 - Mr. Robot"): the first segment that is not a site name
     if (!c.title) {
-      for (let j = seg + 1; j < segs.length && !c.title; j++) if (!isSite(segs[j], sites)) c = cleanTitle(segs[j], sites);
+      for (let j = seg + 1; j < segs.length && !c.title; j++) if (!isSite(segs[j], sites)) c = cleanTitle(segs[j], sites, true);
     }
-    if (!c.title && after) c = cleanTitle(after, sites);
+    if (!c.title && after) c = cleanTitle(after, sites, true);
     // an "S02E08 eps2.6_succ3ss0r.p12" tail is the episode's name; the year can be anywhere in the text
-    const year = c.year ?? stripYear(whole).year;
-    return { title: c.title, ...(year ? { year } : {}), ...(marker.season !== undefined ? { season: marker.season } : {}), ...(marker.episode !== undefined ? { episode: marker.episode } : {}) };
+    const year = c.year ?? yearIn(whole);
+    return { title: c.title, ...(year ? { year } : {}), ...(marker.season !== undefined ? { season: marker.season } : {}), ...(marker.episode !== undefined ? { episode: marker.episode } : {}), others: c.others };
   }
 
-  // 2. no marker: a film (or an unnumbered page). The first segment that is not a site name or pure boilerplate.
-  for (const sg of segs) {
-    if (isSite(sg, sites)) continue;
-    const c = cleanTitle(sg, sites);
-    if (c.title && c.title.length >= 2) return { title: c.title, ...(c.year ? { year: c.year } : {}) };
+  // 2. no marker: a film (or an unnumbered page). The pieces that are neither a site's name nor only its words.
+  const pieces = segs.filter((sg) => !isSite(sg, sites) && cleanTitle(sg, sites, true).title);
+  const sure = segs.some((sg) => !isSite(sg, sites) && !cleanTitle(sg, sites, true).title);
+  // a year in brackets stands right behind the title, and the title may have a dash or a colon of its own
+  // ("Mission: Impossible - Fallout (2018)"): then everything up to the year is the name, and each piece may be it alone
+  const k = segs.findIndex((sg) => YEAR_IN_BRACKETS.test(sg));
+  const first = pieces[0] === undefined ? -1 : segs.indexOf(pieces[0]);
+  if (k > first && first >= 0) {
+    const from = whole.indexOf(segs[first]);
+    const upTo = whole.slice(from, whole.indexOf(segs[k], from) + segs[k].length);
+    const own = cleanTitle(segs[k], sites, sure);
+    const c = /[|•·»«]/.test(upTo) ? own : cleanTitle(upTo, sites, sure);
+    if (c.title.length >= 2) {
+      const others = [own.title, ...c.others, ...pieces.map((p) => cleanTitle(p, sites, sure).title)].filter((t, i, all) => t.length >= 2 && t !== c.title && all.indexOf(t) === i);
+      return { title: c.title, ...(own.year ? { year: own.year } : {}), others };
+    }
+  }
+  for (const sg of pieces) {
+    const c = cleanTitle(sg, sites, sure);
+    if (c.title.length >= 2) return { title: c.title, ...(c.year ? { year: c.year } : {}), others: c.others };
   }
   return null;
 }
@@ -376,7 +469,7 @@ export function parseOverlay(overlay, sites = []) {
 /**
  * What the page says about its video.
  * @param {{ title?: string, og?: string, siteName?: string, h1?: string, h2?: string, jsonld?: string[], url?: string, overlay?: string, imdb?: string[] }} meta
- * @returns {{ title: string, year?: number, season?: number, episode?: number, tmdbId?: number, imdbId?: string, kind: "episode"|"movie"|"unknown", from: "jsonld"|"og"|"title"|"headline"|"player"|"address"|"none" }}
+ * @returns {{ title: string, others?: string[], year?: number, season?: number, episode?: number, tmdbId?: number, imdbId?: string, kind: "episode"|"movie"|"unknown", from: "jsonld"|"og"|"title"|"headline"|"player"|"address"|"none" }}
  */
 export function understandPage(meta = {}) {
   const sites = siteTokens(meta.siteName, meta.url);
@@ -386,6 +479,7 @@ export function understandPage(meta = {}) {
     if (hit.title && !out.title) {
       out.title = hit.title;
       out.from = from;
+      if (hit.others?.length) out.others = hit.others;
     }
     if (hit.year && out.year === undefined) out.year = hit.year;
     if (hit.season !== undefined && out.season === undefined) out.season = hit.season;
@@ -412,7 +506,7 @@ export function understandPage(meta = {}) {
   ];
   // The text that carries a season AND an episode is the one to believe (a single-page site keeps a generic tab title
   // such as "StreamSite - Watch series" and puts the real name in a headline); without one, the first text with a title.
-  const parsed = texts.map(([t, from]) => [parseTitleText(t, sites), from]).filter(([h]) => h);
+  const parsed = texts.map(([t, from]) => [readTitle(t, sites), from]).filter(([h]) => h);
   const ov = parseOverlay(meta.overlay, sites);
   if (ov.titles.length || ov.season !== undefined) parsed.push([{ title: ov.titles[0] || "", ...(ov.year ? { year: ov.year } : {}), ...(ov.season !== undefined ? { season: ov.season } : {}), ...(ov.episode !== undefined ? { episode: ov.episode } : {}) }, "player"]);
   const complete = () => out.title && out.season !== undefined && out.episode !== undefined;
@@ -457,8 +551,8 @@ const keyOf = (c) => `${clean(c.title).toLowerCase()}|${c.season ?? ""}|${c.epis
 
 /**
  * The titles to try, best first, when the first search finds nothing. Each one is {title, year?, season?, episode?, via}
- * where via says where it came from (shown to the person): "page" (what the page's title says), "short" (the same with
- * everything after the first separator cut off), "heading" (og:title or the page's headline), "player" (the text on the
+ * where via says where it came from (shown to the person): "page" (what the page's title says), "short" (the same read
+ * another way, or with everything after the first separator cut off), "heading" (og:title or the page's headline), "player" (the text on the
  * player), "address" (the words of the address). Season and episode carry over from the page when a candidate has none.
  * @returns {Array<{ title: string, year?: number, season?: number, episode?: number, imdbId?: string, via: string }>}
  */
@@ -467,7 +561,9 @@ export function titleCandidates(meta = {}, page = understandPage(meta)) {
   const out = [];
   const seen = new Set();
   const add = (c, via) => {
-    if (!c || !c.title || c.title.length < 2 || !/\p{L}/u.test(c.title)) return;
+    if (!c || !c.title || c.title.length < 2) return;
+    // a number is a title when the page gives it a year or an episode (1917, 24, 9-1-1), and else a counter or an error
+    if (!/\p{L}/u.test(c.title) && !(/\d/.test(c.title) && (c.year ?? page.year ?? c.season ?? page.season) !== undefined)) return;
     const withNumbers = { title: c.title, ...(c.year ?? page.year ? { year: c.year ?? page.year } : {}), via };
     const season = c.season ?? page.season;
     const episode = c.episode ?? page.episode;
@@ -479,6 +575,7 @@ export function titleCandidates(meta = {}, page = understandPage(meta)) {
     out.push(withNumbers);
   };
   if (page.title) add({ title: page.title, year: page.year, season: page.season, episode: page.episode }, "page");
+  for (const title of page.others ?? []) add({ title }, "short");
   if (page.title) add({ title: shortTitle(page.title) }, "short");
   for (const t of [meta.og, meta.h1, meta.h2]) add(parseTitleText(t, sites), "heading");
   const ov = parseOverlay(meta.overlay, sites);

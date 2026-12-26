@@ -106,7 +106,8 @@ describe("detectLanguage tells the Cyrillic languages apart", () => {
 });
 
 describe("languageAgrees", () => {
-  const guess = (lang: string, confidence: number) => ({ lang, confidence, scores: {} });
+  /** `lang` ahead of the label `next` by `confidence`. */
+  const guess = (lang: string, confidence: number, next = "bg") => ({ lang, confidence, scores: { [lang]: 0.4, [next]: 0.4 * (1 - confidence) } });
   it("accepts the label that matches, an unlabelled file and a text too short to measure", () => {
     expect(languageAgrees("bg", guess("bg", 0.9))).toBe(true);
     expect(languageAgrees(undefined, guess("sr", 0.9))).toBe(true);
@@ -120,8 +121,12 @@ describe("languageAgrees", () => {
   it("lets only a near tie through (stricter between Cyrillic languages)", () => {
     expect(languageAgrees("bg", guess("sr", 0.05))).toBe(true);
     expect(languageAgrees("bg", guess("sr", 0.15))).toBe(false);
-    expect(languageAgrees("es", guess("pt", 0.15))).toBe(true);
-    expect(languageAgrees("es", guess("pt", 0.4))).toBe(false);
+    expect(languageAgrees("es", guess("pt", 0.15, "es"))).toBe(true);
+    expect(languageAgrees("es", guess("pt", 0.4, "es"))).toBe(false);
+  });
+  it("a near tie between two other languages says nothing for the label: Danish is not English", () => {
+    expect(languageAgrees("en", guess("da", 0.02, "no"))).toBe(false);
+    expect(languageAgrees("no", guess("da", 0.02, "no"))).toBe(true);
   });
 });
 

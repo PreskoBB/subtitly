@@ -468,6 +468,7 @@
   "overlay.show": "Покажи",
   "overlay.hoverHint": "Посочи тук за синхрон и размер",
   "overlay.uncertainHint": "Синхронът може да не е точен: ползвай По-рано / По-късно",
+  "overlay.jumpHint": "Субтитрите избързват? Спри и пусни видеото.",
   "overlay.confirm": "Намерени са субтитри за „{title}“. Това ли гледаш?",
   "overlay.yesShow": "Да, покажи",
   "overlay.no": "Не",

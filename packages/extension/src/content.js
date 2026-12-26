@@ -426,20 +426,18 @@
 
   const overlays = new Map();
 
-  function findCue(cues, t, hint) {
-    const near = (i) => cues[i] && cues[i].start <= t && t < cues[i].end;
-    if (near(hint)) return hint;
-    if (near(hint + 1)) return hint + 1;
+  // the same as cuesAt in lib/parse.js (a content script cannot import)
+  function cuesAt(cues, t) {
     let lo = 0;
-    let hi = cues.length - 1;
-    while (lo <= hi) {
+    let hi = cues.length;
+    while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (t < cues[mid].start) hi = mid - 1;
-      else if (t >= cues[mid].end) lo = mid + 1;
-      else return mid;
+      if (cues[mid].start <= t) lo = mid + 1;
+      else hi = mid;
     }
-    for (let i = Math.max(0, hi - 3); i <= Math.min(cues.length - 1, hi + 1); i++) if (near(i)) return i;
-    return -1;
+    const out = [];
+    for (let i = lo - 1; i >= 0 && i >= lo - 8; i--) if (cues[i].end > t) out.unshift(cues[i]);
+    return out.slice(-3);
   }
 
   /** Is `node` inside `el`, also across shadow roots (a player component that went fullscreen holds its video in its shadow)? */
@@ -491,7 +489,7 @@
     });
     root.appendChild(box);
     const finite = (d) => (Number.isFinite(d) && d > 0 ? d : 0);
-    const o = { host, box, video, cues, hint: 0, on: true, scale: opts.scale || 1, shiftMs: opts.shiftMs || 0, raf: 0, nativeModes: [], frames: 0, src: video.currentSrc || "", duration: finite(video.duration), hrefChanged: false, emptied: false, away: false };
+    const o = { host, box, video, cues, on: true, scale: opts.scale || 1, shiftMs: opts.shiftMs || 0, raf: 0, nativeModes: [], frames: 0, src: video.currentSrc || "", duration: finite(video.duration), hrefChanged: false, emptied: false, away: false };
     video.addEventListener("emptied", (o.onEmptied = () => (o.emptied = true)), { passive: true });
     // the page's own captions would be drawn under ours: keep them loaded but not shown, and give them back afterwards
     for (const tt of video.textTracks) {
@@ -548,9 +546,7 @@
       Object.assign(host.style, { left: `${r.left}px`, top: `${r.top}px`, right: "auto", bottom: "auto", width: `${r.width}px`, height: `${r.height}px`, display: o.on && !o.away && r.width > 0 ? "block" : "none" });
       box.style.fontSize = `${Math.max(14, Math.round(r.height * 0.045 * o.scale))}px`;
       // shiftMs > 0 shows every line later (the person pressed "Later"), < 0 earlier
-      const i = findCue(o.cues, Math.round(video.currentTime * 1000 - o.shiftMs), o.hint);
-      if (i >= 0) o.hint = i;
-      const text = i >= 0 ? o.cues[i].text : "";
+      const text = cuesAt(o.cues, Math.round(video.currentTime * 1000 - o.shiftMs)).map((c) => c.text).join("\n");
       if (box.textContent !== text) box.textContent = text;
       // a player that draws its own captions as page elements (YouTube, when its CC button is on) would show them under ours
       if (++o.frames % 30 === 0) hidePlayerCaptions(o, o.on && !o.away);

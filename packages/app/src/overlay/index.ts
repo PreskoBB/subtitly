@@ -138,6 +138,8 @@ interface Followed {
   partialUntil?: number;
   /** ...and where they start, when not at the video's start (the minutes the person was at came first) */
   partialFrom?: number;
+  /** Firefox: the hint about a jump was shown for this video */
+  jumpHinted?: boolean;
   /** why the paid job did not finish (phase "failed") */
   failure?: PaidFailure;
   /** the person pressed Stop on the working card */
@@ -159,6 +161,8 @@ const PILL_MS = 6000;
 /** the handle shows by itself when subtitles start or change; longer when their timing may be off */
 const HANDLE_FLASH_MS = 4000;
 const HANDLE_FLASH_UNCERTAIN_MS = 12_000;
+/** the position moved this far from where the clock had it: the person jumped (a pause and a play correct it by less) */
+const JUMP_MS = 5000;
 /** while subtitles show, the pointer is looked at this often: the handle shows when it moves over the video */
 const POINTER_MS = 150;
 /** at most one "the mouse moved" a this often to the page (it hides the handle 2.5 s after the last one) */
@@ -322,8 +326,10 @@ export function startOverlay(o: OverlayOptions): OverlayControl {
       // it was not offered because nobody knew its length (a slow stream, an ad first): now it is decided again
       if (f.phase === "declined" && f.reason === "unknown" && s.end > 0) askAgain(f);
     }
+    const before = f.session.status === "playing" ? f.clock.read(s.recv).posMs : undefined;
     f.session = s;
     f.clock.update(s);
+    if (before !== undefined && s.status === "playing") hintAfterJump(f, Math.abs((f.clock.read(s.recv).posMs ?? before) - before));
     if (s.status === "playing") {
       // nobody answered the card, the video was paused and goes on: it may ask again
       if (f.phase === "declined" && f.ignored && f.playingSince === undefined) askAgain(f);
@@ -978,6 +984,17 @@ export function startOverlay(o: OverlayOptions): OverlayControl {
     const uncertain = x.subs?.timing === "uncertain" || !x.clock.hasTimeline();
     const t = strings();
     void surface?.push({ flash: { ms: uncertain ? HANDLE_FLASH_UNCERTAIN_MS : HANDLE_FLASH_MS, hint: uncertain ? (t["overlay.uncertainHint"] ?? "") : (t["overlay.hoverHint"] ?? ""), warn: uncertain } });
+  }
+
+  /**
+   * Firefox tells Windows where a jump goes when it starts, and nothing when the picture goes on: the subtitles then run
+   * early by the time the player needed to load. Nothing here can see that, but a pause and a play set it right, so the
+   * handle says that, once per video. Chromium browsers report the moment the picture goes on.
+   */
+  function hintAfterJump(x: Followed, jumpedMs: number): void {
+    if (jumpedMs < JUMP_MS || x.jumpHinted || x.browser !== "Firefox" || !showing(x) || x.hidden || !x.clock.hasTimeline()) return;
+    x.jumpHinted = true;
+    void surface?.push({ flash: { ms: HANDLE_FLASH_UNCERTAIN_MS, hint: strings()["overlay.jumpHint"] ?? "", warn: false } });
   }
 
   function noteFor(x: Followed): string {

@@ -468,6 +468,7 @@
   "overlay.show": "Pokaż",
   "overlay.hoverHint": "Najedź tutaj, aby ustawić czas i rozmiar",
   "overlay.uncertainHint": "Czas może być niedokładny: użyj Wcześniej / Później",
+  "overlay.jumpHint": "Napisy za wcześnie? Zatrzymaj i wznów film.",
   "overlay.confirm": "Znaleziono napisy do „{title}”. Czy to właśnie oglądasz?",
   "overlay.yesShow": "Tak, pokaż",
   "overlay.no": "Nie",

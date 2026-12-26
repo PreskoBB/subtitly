@@ -277,22 +277,27 @@ export function isPictureTrack(cues) {
   return pictures / cues.length >= 0.8;
 }
 
-/** Binary search: the cue showing at time t (ms), or undefined. Cues are sorted by start. */
-export function findCue(cues, t, hint = 0) {
-  if (!cues.length) return undefined;
-  const near = (i) => cues[i] && cues[i].start <= t && t < cues[i].end;
-  if (near(hint)) return cues[hint];
-  if (near(hint + 1)) return cues[hint + 1];
+/**
+ * Captions typed live roll: every line stays up while the next ones come, and shown together they fill the picture. Such
+ * a track is cut to one line at a time; a few overlaps in a film (a sign, two speakers) stay.
+ */
+export function unrollCues(cues) {
+  const over = (i) => i + 1 < cues.length && cues[i].end > cues[i + 1].start && cues[i + 1].start > cues[i].start;
+  const n = cues.filter((_c, i) => over(i)).length;
+  if (cues.length < 10 || n / cues.length <= 0.4) return cues;
+  return cues.map((c, i) => (over(i) ? { ...c, end: cues[i + 1].start } : c));
+}
+
+/** The cues on screen at time t (ms), first one first: two people talking at once are two cues. Cues are sorted by start. */
+export function cuesAt(cues, t) {
   let lo = 0;
-  let hi = cues.length - 1;
-  while (lo <= hi) {
+  let hi = cues.length;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const c = cues[mid];
-    if (t < c.start) hi = mid - 1;
-    else if (t >= c.end) lo = mid + 1;
-    else return c;
+    if (cues[mid].start <= t) lo = mid + 1;
+    else hi = mid;
   }
-  // overlapping cues: the one just before may still be running
-  for (let i = Math.max(0, hi - 3); i <= Math.min(cues.length - 1, hi + 1); i++) if (near(i)) return cues[i];
-  return undefined;
+  const out = [];
+  for (let i = lo - 1; i >= 0 && i >= lo - 8; i--) if (cues[i].end > t) out.unshift(cues[i]);
+  return out.slice(-3);
 }

@@ -11,7 +11,7 @@
 // list, the page hook, the frame's resource list: see content.js), is kept per tab, survives the browser stopping this
 // script (session storage), and is forgotten only when the browser loads another page (see wipeTab).
 import { OpenRouterChatClient, cleanCues, decodeSubtitleBytes, detectLanguage, parseSubtitles, translateCues, usableReference, verifyTrack } from "./core/index.js";
-import { guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, norm, pickById, previewOf, withParam, withTokenOf } from "./lib/parse.js";
+import { guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, norm, pickById, previewOf, withParam, withTokenOf, unrollCues } from "./lib/parse.js";
 import { titleCandidates, understandPage } from "./lib/pagetitle.js";
 import { isOwnPage } from "./lib/sender.js";
 import { browserOf, headersFor, hlsRoleOf, kindOfStreamUrl, rankStreams, streamEntry, urlLine, urlShape } from "./lib/diagnostics.js";
@@ -1433,7 +1433,7 @@ async function present(s, e) {
   s.error = null;
   s.notice = null;
   step(s, "ready", "active");
-  const r = await chrome.tabs.sendMessage(s.tabId, { type: "showCues", id: s.videoId, cues: e.cues, opts: { scale: settings.scale, shiftMs: 0 } }, { frameId: s.frameId }).catch(() => null);
+  const r = await chrome.tabs.sendMessage(s.tabId, { type: "showCues", id: s.videoId, cues: unrollCues(e.cues), opts: { scale: settings.scale, shiftMs: 0 } }, { frameId: s.frameId }).catch(() => null);
   if (!r?.ok) return fail(s, "noVideo");
   step(s, "ready", "done");
   s.status = "ready";

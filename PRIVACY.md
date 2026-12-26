@@ -57,7 +57,7 @@ account only:
   `crash.log` (capped the same way): errors the app caught instead of showing them; `token`: the local access token, a
   new one at every start; `update.json`: the update state (the version you had, a downloaded update);
 - `overlay/` (only with "Offer subtitles when a video plays"): which videos you were already asked about and their subtitle timing
-  correction, both under a salted fingerprint of the video, never its title (`answered.json`, `offsets.json`, `salt`),
+  correction, both under a salted fingerprint of the video, never its title (`answered.json`, `offsets.json`, `unfinished.json` for a video whose subtitles were being made, `salt`),
   and the subtitles found for a video you clicked; `settings.json` can hold the site or app names you chose with
   "Don't offer for …", and nothing else about what you play;
 - `browser-extension/`: the copy of the optional browser extension that Chromium browsers load, kept up to date by the

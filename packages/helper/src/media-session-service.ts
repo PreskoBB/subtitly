@@ -200,11 +200,16 @@ export class MediaSessionService {
   private readonly live = new Set<string>();
   /** videos whose guessed address (the tab in front) turned out to show another video */
   private readonly wrongTab = new Set<string>();
+  /** kinds of pages (pageKind) yt-dlp has no extractor for: asking it again would only cost the person 2 to 3 seconds. Until the app ends. */
+  private readonly notForYtdlp = new Set<string>();
   /** how long a video is (seconds), found by reading its page, for players that do not say */
   private readonly measured = new Map<string, number>();
   /** the paid job that runs for a video right now (Stop on the card ends it) */
   private readonly running = new Map<string, string>();
   private salt: Promise<string> | undefined;
+  /** the app is quitting: a job that ends now was cut off, not finished */
+  private quitting = false;
+  private unfinishedNote: Promise<void> = Promise.resolve();
   private panelImpl: OverlayPanel | undefined;
 
   constructor(private readonly d: MediaSessionDeps) {}
@@ -306,9 +311,34 @@ export class MediaSessionService {
       if (raw && typeof raw === "object" && !Array.isArray(raw)) for (const [k, v] of Object.entries(raw)) if (HASHED.test(k) && typeof v === "number" && Number.isInteger(v)) asked[k] = v;
       const dir = this.dir();
       if (dir) await rm(join(dir, "offered.json"), { force: true }).catch(() => undefined);
-      this.asked ??= asked;
+      // the app was quit (or crashed) while it made subtitles for these videos: they were answered with a yes and got
+      // nothing, so their card comes back
+      const cut = await this.readJson<unknown>("unfinished.json", []);
+      const hashes = Array.isArray(cut) ? cut.filter((h): h is string => typeof h === "string" && HASHED.test(h)) : [];
+      for (const h of hashes) delete asked[h];
+      if (!this.asked) {
+        this.asked = asked;
+        if (hashes.length) {
+          await this.writeJson("answered.json", asked);
+          await this.writeJson("unfinished.json", []);
+        }
+      }
     }
     return this.asked;
+  }
+
+  /** The videos a paid job runs for right now, on disk: what is still there after a start was cut off. */
+  private noteUnfinished(): Promise<void> {
+    // one after the other: a job that ends at once must not be overtaken by the note of its start
+    this.unfinishedNote = this.unfinishedNote.then(async () => {
+      if (!this.quitting) await this.writeJson("unfinished.json", await Promise.all([...this.running.keys()].map((k) => this.hashed(k))));
+    });
+    return this.unfinishedNote;
+  }
+
+  /** The app is quitting: the jobs it stops now stay on the list of unfinished ones. Call it before they are stopped. */
+  appQuits(): void {
+    this.quitting = true;
   }
 
   private async setAsked(key: string, value: (before: number) => number): Promise<void> {
@@ -411,7 +441,7 @@ export class MediaSessionService {
     let paid: Pending | undefined;
     this.wrongTab.delete(v.key);
     // the page's own subtitles through the link path (free when the page has them in this language)
-    if (v.url && /^https?:\/\//i.test(v.url)) {
+    if (v.url && /^https?:\/\//i.test(v.url) && !this.notForYtdlp.has(pageKind(v.url))) {
       onStep?.("page");
       try {
         const pre = await this.d.jobs.precheck({ url: v.url, lang });
@@ -436,6 +466,7 @@ export class MediaSessionService {
         // not a page the link path can read (most streaming sites): the title search goes on, and the sound is found
         // by the page reader instead (sound())
         if ((e as { name?: string }).name === "LiveStreamError") this.live.add(v.key);
+        if (/unsupported url|no suitable extractor/i.test((e as { message?: string }).message ?? "")) this.notForYtdlp.add(pageKind(v.url));
         this.log(`the link path cannot use this page (${errorKind(e)})`);
       }
     }
@@ -654,13 +685,19 @@ export class MediaSessionService {
     const approvedUsd = p.option.maxUsd ?? p.option.estimateUsd;
     const common = { lang, source: "overlay" as const, confirmPaid: true, approvedUsd };
     let r: JobRun = {};
-    const started = (id: string): void => void this.running.set(v.key, id);
+    // (read before the note is written: the first look at the list takes what an earlier run left there)
+    await this.loadAsked();
+    const started = (id: string): void => {
+      this.running.set(v.key, id);
+      void this.noteUnfinished();
+    };
     try {
       if (p.cues) r = await this.runJob({ cues: p.cues.cues.map((c, i) => ({ id: i + 1, ...c })), ...(p.cues.lang ? { sourceLang: p.cues.lang } : {}), title: p.cues.title, ...common }, "made", undefined, on, started);
       else if (p.url) r = await this.runJob({ url: p.url, title: v.rawTitle, ...common }, "made", undefined, on, started);
       else if (p.page) r = await this.runJob({ url: p.page.url, pageSound: { ...(p.page.durationSec ? { durationSec: p.page.durationSec } : {}), ...(p.page.positionSec ? { positionSec: p.page.positionSec } : {}) }, title: v.rawTitle, ...common }, "made", undefined, on, started);
     } finally {
       this.running.delete(v.key);
+      await this.noteUnfinished();
     }
     if (r.error === "confirmPaid" && typeof r.estimateUsd === "number" && r.heard && r.estimateUsd > 0) {
       // the film was heard, and the translation of its text costs more than the yes still covered: nothing of it was
@@ -752,6 +789,20 @@ export class MediaSessionService {
       const now = this.d.jobs.get(job.id) ?? job;
       if (now.state === "done" || now.state === "error" || now.state === "cancelled") void finish(now);
     });
+  }
+}
+
+/**
+ * What kind of page an address is: its site and path with the names and numbers left out ("example.org/watch/tv/*" for
+ * every episode there). yt-dlp's extractors go by that; one site can have pages they read and pages they do not.
+ */
+export function pageKind(url: string): string {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split("/").filter(Boolean);
+    return [u.hostname.replace(/^www\./, ""), ...parts.map((p, i) => (i === parts.length - 1 || /\d/.test(p) ? "*" : p))].join("/");
+  } catch {
+    return url;
   }
 }
 

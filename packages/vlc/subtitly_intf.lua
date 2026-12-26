@@ -88,7 +88,13 @@ local function poll_key()
   local k = vlc.var.get(libvlc, "key-pressed")
   if k ~= last_key then
     last_key = k
-    if k == KEY_F9 then on_hotkey() end
+    if k == KEY_F9 then
+      -- VLC keeps the last key here for good, so a second F9 would look like no key at all: take it away before the work.
+      -- No key has the number 0, so VLC's own hotkeys do nothing with it.
+      pcall(vlc.var.set, libvlc, "key-pressed", 0)
+      last_key = vlc.var.get(libvlc, "key-pressed")
+      on_hotkey()
+    end
   end
 end
 

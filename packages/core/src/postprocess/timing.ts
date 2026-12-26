@@ -18,6 +18,11 @@ export interface TimingOptions {
    * many ms (the next cue's start shifts, never beyond this, never into an overlap). 0 turns it off. Default 500.
    */
   borrowMaxMs?: number;
+  /**
+   * Leave cues that share the screen on purpose alone (a sign while someone talks, two speakers at once): players show
+   * both. Without it every cue ends before the next one starts, whatever the source says. Default false.
+   */
+  keepOverlaps?: boolean;
 }
 
 export const TIMING_DEFAULTS = {
@@ -27,6 +32,7 @@ export const TIMING_DEFAULTS = {
   maxCps: 17,
   extendForReading: true,
   borrowMaxMs: 500,
+  keepOverlaps: false,
 } as const;
 
 /** Characters that count for reading speed: visible characters, newlines excluded. */
@@ -41,6 +47,17 @@ export function cps(cue: Pick<Cue, "start" | "end" | "text">): number {
 }
 
 const MIN_VISIBLE_MS = 200;
+/** Two cues on screen together this long are meant to be: careless timing overlaps by a few frames. */
+const SHARED_SCREEN_MS = 500;
+
+/** Captions typed live roll: every line stays up while the next ones come. More than this share of overlaps is that, and no scene. */
+const ROLLING_SHARE = 0.4;
+
+/** Does `cue` run on beside `next` on purpose: for half a second, or for half of the shorter one? */
+function sharesScreen(cue: Cue, next: Cue): boolean {
+  const both = Math.min(cue.end, next.end) - next.start;
+  return next.start >= cue.start && both > 0 && (both >= SHARED_SCREEN_MS || both * 2 >= Math.min(cue.end - cue.start, next.end - next.start));
+}
 
 /**
  * Re-time cues without touching their text or order:
@@ -51,7 +68,7 @@ const MIN_VISIBLE_MS = 200;
  *    next cue if it has spare time above its own readable time: the boundary
  *    moves later by at most `borrowMaxMs` (the next cue's start shifts);
  *  - shave a cue that touches or overlaps its successor so the gap is at least
- *    `minGapMs`.
+ *    `minGapMs` (with `keepOverlaps`, not one that runs beside its successor on purpose).
  * Start times move only by that borrow (never more than `borrowMaxMs`, never into an overlap). Returns new cue objects.
  */
 export function normalizeTiming(cues: readonly Cue[], opts: TimingOptions = {}): Cue[] {
@@ -62,9 +79,15 @@ export function normalizeTiming(cues: readonly Cue[], opts: TimingOptions = {}):
     const readMs = o.extendForReading ? Math.ceil((readingChars(c.text) / o.maxCps) * 1000) : 0;
     return Math.min(Math.max(o.minDurationMs, readMs), o.maxDurationMs);
   };
+  const shared = o.keepOverlaps ? cues.filter((c, i) => i + 1 < cues.length && sharesScreen(c, cues[i + 1] as Cue)).length : 0;
+  const keepOverlaps = shared > 0 && (cues.length < 10 || shared / cues.length <= ROLLING_SHARE);
   for (let i = 0; i < work.length; i++) {
     const cue = work[i] as Cue;
     const next = work[i + 1];
+    if (keepOverlaps && next && sharesScreen(cue, next)) {
+      out.push({ ...cue });
+      continue;
+    }
     const wantMs = wantOf(cue);
     const desiredEnd = Math.max(cue.end, cue.start + wantMs);
     let limit = next && next.start >= cue.start ? next.start - o.minGapMs : Number.POSITIVE_INFINITY;

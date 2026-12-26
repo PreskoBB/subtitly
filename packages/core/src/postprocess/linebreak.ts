@@ -1,6 +1,8 @@
 import { cleanTags, visibleLength } from "../formats/text.js";
 import { usesNoWordSpaces } from "../lang.js";
-import { danglingWeight, endsSentence, startingWeight, startsWithConjunction } from "./stopwords.js";
+import { CLOSING_MARKS, SENTENCE_MARKS, danglingWeight, endsSentence, startingWeight, startsWithConjunction } from "./stopwords.js";
+
+const SENTENCE_END = new RegExp(`[${SENTENCE_MARKS}][${CLOSING_MARKS}]*$`);
 
 export interface LineBreakOptions {
   /** Max visible characters per line. Default 42. */
@@ -88,7 +90,7 @@ export function breakLines(text: string, opts: LineBreakOptions = {}): string {
       const last = tokens[j - 1] as string;
       cost += 400 * danglingWeight(last, opts.lang);
       if (/[,;:]["'”’)\]»]*$/.test(last)) cost -= 8;
-      else if (/[.!?…]["'”’)\]»]*$/.test(last)) cost -= 14;
+      else if (SENTENCE_END.test(last)) cost -= 14;
       else if (/[—–]$/.test(last)) cost -= 6;
       const next = tokens[j] as string | undefined;
       if (next && startsWithConjunction(next)) cost -= 6;

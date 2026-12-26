@@ -142,3 +142,35 @@ describe("understandPage: all the page's evidence together", () => {
     expect(titleCandidates({ title: "Trump touts relationship with Xi | CNN Politics", siteName: "CNN", overlay: "Ad\n1 of 3\n:28\nLearn More", url: "https://edition.cnn.example/videos/x" }).map((c: { title: string }) => c.title)).not.toContain("Ad");
   });
 });
+
+describe("a site's words that are also a title's (issue 19)", () => {
+  const names = (title: string) => titleCandidates({ title }).map(({ via, ...c }: { via: string }) => c);
+  it.each([
+    ["Free Guy (2021) - Watch Online", { title: "Free Guy", year: 2021 }],
+    ["Free Willy (1993)", { title: "Free Willy", year: 1993 }],
+    ["Free Solo", { title: "Free Solo" }],
+    ["Watch Free Guy Online Free", { title: "Free Guy" }],
+    ["The Watch (2012) - Netflix", { title: "The Watch", year: 2012 }],
+    ["The Watch S01E02", { title: "The Watch", season: 1, episode: 2 }],
+    ["Born Free (1966) - CoolSite", { title: "Born Free", year: 1966 }],
+    ["Watch The Matrix (1999) Full Movie Online", { title: "The Matrix", year: 1999 }],
+    ["Mission: Impossible - Fallout (2018)", { title: "Mission: Impossible - Fallout", year: 2018 }],
+    ["Blade Runner 2049 (2017) - Watch Online", { title: "Blade Runner 2049", year: 2017 }],
+    ["9-1-1 Season 3 Episode 4", { title: "9-1-1", season: 3, episode: 4 }],
+    ["24 S01E02", { title: "24", season: 1, episode: 2 }],
+    ["1917 (2019)", { title: "1917", year: 2019 }],
+    ["[HD] Free Guy (2021) [1080p]", { title: "Free Guy", year: 2021 }],
+    ["Voir Le Samouraï (1967) en streaming", { title: "Le Samouraï", year: 1967 }],
+    ["Гледай Игра на тронове С01Е02 онлайн", { title: "Игра на тронове", season: 1, episode: 2 }],
+  ])("%s", (page, first) => {
+    expect(names(page)[0]).toEqual(first);
+  });
+  it("tries the other reading second when both could be the film", () => {
+    expect(names("Watch Dogs")).toEqual([{ title: "Watch Dogs" }, { title: "Dogs" }]);
+    expect(names("CoolSite - Free Guy (2021)")[1]).toEqual({ title: "Free Guy", year: 2021 });
+    expect(names("Wonder Woman 1984").map((c: { title?: string }) => c.title)).toEqual(["Wonder Woman", "Wonder Woman 1984"]);
+  });
+  it("a number alone is no title", () => {
+    expect(names("404")).toEqual([]);
+  });
+});

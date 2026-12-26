@@ -468,6 +468,7 @@
   "overlay.show": "Zobrazit",
   "overlay.hoverHint": "Najeďte sem pro časování a velikost",
   "overlay.uncertainHint": "Časování nemusí sedět: použijte Dříve / Později",
+  "overlay.jumpHint": "Titulky předbíhají? Pozastavte a znovu spusťte video.",
   "overlay.confirm": "Nalezeny titulky k „{title}“. Je to to, co sledujete?",
   "overlay.yesShow": "Ano, zobrazit",
   "overlay.no": "Ne",

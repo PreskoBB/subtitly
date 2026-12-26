@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript modules
-import { findCue, guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, pickById, pickSource, previewOf } from "../src/lib/parse.js";
+import { cuesAt, unrollCues, guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, pickById, pickSource, previewOf } from "../src/lib/parse.js";
 import { extensionIdFromKey } from "../../helper/src/extension-info.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -157,25 +157,39 @@ describe("pickSource: the cheapest path first", () => {
   });
 });
 
-describe("findCue (what the overlay shows at time t)", () => {
+describe("cuesAt (what the overlay shows at time t)", () => {
   const cues = [
     { start: 1000, end: 2000, text: "a" },
     { start: 2000, end: 3500, text: "b" },
     { start: 5000, end: 9000, text: "long" },
     { start: 6000, end: 7000, text: "overlap" },
     { start: 10000, end: 11000, text: "z" },
+    { start: 12000, end: 15000, text: "sign" },
+    { start: 12000, end: 13000, text: "speech" },
   ];
-  it("finds the running cue, none in gaps, and copes with overlaps and hints", () => {
-    expect(findCue(cues, 500)).toBeUndefined();
-    expect(findCue(cues, 1000)?.text).toBe("a");
-    expect(findCue(cues, 1999)?.text).toBe("a");
-    expect(findCue(cues, 2000)?.text).toBe("b");
-    expect(findCue(cues, 4000)).toBeUndefined();
-    expect(findCue(cues, 8000)?.text).toBe("long");
-    expect(findCue(cues, 10500, 4)?.text).toBe("z");
-    expect(findCue(cues, 10500, 0)?.text).toBe("z");
-    expect(findCue(cues, 12000)).toBeUndefined();
-    expect(findCue([], 1)).toBeUndefined();
+  const at = (t: number): string[] => cuesAt(cues, t).map((c: { text: string }) => c.text);
+  it("finds the running cue, and none in gaps", () => {
+    expect(at(500)).toEqual([]);
+    expect(at(1000)).toEqual(["a"]);
+    expect(at(1999)).toEqual(["a"]);
+    expect(at(2000)).toEqual(["b"]);
+    expect(at(4000)).toEqual([]);
+    expect(at(10500)).toEqual(["z"]);
+    expect(at(16000)).toEqual([]);
+    expect(cuesAt([], 1)).toEqual([]);
+  });
+  it("captions that roll are cut to one line at a time, a film's few overlaps are not", () => {
+    const rolling = Array.from({ length: 20 }, (_, i) => ({ start: i * 1000, end: i * 1000 + 3000, text: `${i}` }));
+    expect(cuesAt(unrollCues(rolling), 5500).map((c: { text: string }) => c.text)).toEqual(["5"]);
+    const film = Array.from({ length: 20 }, (_, i) => ({ start: i * 1000, end: i * 1000 + (i === 5 ? 3000 : 900), text: `${i}` }));
+    expect(unrollCues(film)).toBe(film);
+  });
+  it("shows both when two run at the same time, and the longer one again when the shorter one is over", () => {
+    expect(at(5500)).toEqual(["long"]);
+    expect(at(6500)).toEqual(["long", "overlap"]);
+    expect(at(8000)).toEqual(["long"]);
+    expect(at(12500)).toEqual(["sign", "speech"]);
+    expect(at(14000)).toEqual(["sign"]);
   });
 });
 

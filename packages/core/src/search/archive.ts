@@ -1,4 +1,4 @@
-import { decodeSubtitleBytes, parseSubtitles } from "../formats/index.js";
+import { type EncodingHints, decodeSubtitleBytes, parseSubtitles } from "../formats/index.js";
 import { stripAssTags } from "../formats/text.js";
 import type { Cue } from "../types.js";
 import { parseReleaseName } from "./filename.js";
@@ -200,17 +200,9 @@ export function parseMicroDvd(text: string, fallbackFps = 23.976): Cue[] {
   return cues.map((c, i) => ({ ...c, id: i + 1 }));
 }
 
-/** Decode and parse one subtitle file (SRT, WebVTT, ASS/SSA). `encodingHint` is used only for non-UTF-8, non-Cyrillic 8-bit files. */
-export function parseSubtitleFile(entry: ArchiveEntry, encodingHint?: string, fps?: number): { cues: Cue[]; text: string } {
-  let text = decodeSubtitleBytes(entry.data);
-  const hint = encodingHint?.toLowerCase();
-  if (hint && !/^(utf-?8|ascii|us-ascii)$/.test(hint) && /�|[À-ÿ]{3}/.test(text)) {
-    try {
-      text = new TextDecoder(hint.replace(/^cp/, "windows-")).decode(entry.data);
-    } catch {
-      /* unknown label: keep the sniffed decoding */
-    }
-  }
+/** Decode and parse one subtitle file (SRT, WebVTT, ASS/SSA). The hints (what the site says) matter only for a file that is not UTF-8. */
+export function parseSubtitleFile(entry: ArchiveEntry, hints: EncodingHints = {}, fps?: number): { cues: Cue[]; text: string } {
+  const text = decodeSubtitleBytes(entry.data, hints);
   let cues: Cue[];
   if (/^\s*\{\d+\}\{\d+\}/.test(text)) cues = parseMicroDvd(text, fps);
   else if (/\.(ass|ssa)$/i.test(entry.name) || /^\s*\[Script Info\]/i.test(text)) cues = parseAss(text);

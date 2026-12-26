@@ -1,3 +1,5 @@
+import { CYRILLIC_WORDS, LATIN_WORDS, SCRIPT_WORDS, comparable } from "../langwords.js";
+
 const isAsciiLetter = (b: number): boolean => (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
 
 /**
@@ -23,13 +25,58 @@ function looksCyrillic(bytes: Uint8Array): boolean {
   return together === mixed ? high > plain : together > mixed;
 }
 
+/** The old Windows encodings and the languages saved in them, the most common ones first. */
+const PAGES: Array<[label: string, langs: string[]]> = [
+  ["windows-1252", ["en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "no", "fi", "id", "sq", "et"]],
+  ["windows-1251", ["bg", "ru", "uk", "sr", "mk"]],
+  ["windows-1250", ["pl", "cs", "sk", "hu", "ro", "hr", "sl"]],
+  ["windows-1253", ["el"]],
+  ["windows-1254", ["tr"]],
+  ["windows-1257", ["lt", "lv", "et"]],
+  ["windows-1255", ["he"]],
+  ["windows-1256", ["ar", "fa"]],
+];
+const WORDS: Record<string, Set<string>> = Object.fromEntries(Object.entries({ ...LATIN_WORDS, ...CYRILLIC_WORDS, ...SCRIPT_WORDS }).map(([k, v]) => [k, new Set(v.split(" "))]));
+/** Enough of a film to know its words. */
+const SAMPLE_BYTES = 30_000;
+/** Fewer known words than this are chance (real subtitles have 15 to 40 in 100). */
+const LEAST_WORDS = 0.05;
+
+/** How much of the text are everyday words of one of these languages, 0..1: near nothing when it was decoded wrongly. */
+function readsAs(text: string, langs: readonly string[]): number {
+  const words = comparable(text.replace(/<[^>\n]*>|\{[^}\n]*\}/g, " ")).match(/[\p{L}\p{M}'’]+/gu) ?? [];
+  let best = 0;
+  for (const lang of langs) {
+    let hits = 0;
+    for (const w of words) if (WORDS[lang]?.has(w)) hits += 1;
+    best = Math.max(best, hits / Math.max(1, words.length));
+  }
+  return best;
+}
+
+/** What is known about a file besides its bytes. Both may be wrong: they only decide when the words do not. */
+export interface EncodingHints {
+  /** Language the file is said to be in (ISO 639-1). */
+  lang?: string;
+  /** Encoding the source declares ("CP1250"). */
+  encoding?: string;
+}
+
+function decodeAs(label: string, bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    return undefined; // a name this system does not know
+  }
+}
+
 /**
- * Decode the bytes of a subtitle file. Handles UTF-8 (with or without BOM),
- * UTF-16 LE/BE (BOM), and for files that are not valid UTF-8 windows-1251 when
- * they are Cyrillic (the common case for Bulgarian subtitle sites), else
- * windows-1252. Other old encodings (Greek, Polish, Turkish...) are not told apart.
+ * Decode the bytes of a subtitle file. Handles UTF-8 (with or without BOM) and UTF-16 LE/BE (BOM). Anything else is an
+ * old 8-bit file that does not say what it is: it is read in every encoding above, and the one that gives real words of
+ * one of its languages is right (Greek bytes read as Cyrillic are letters too, but not words). A few names or a single
+ * line may have no such word: then the hints decide, then where the accented letters stand.
  */
-export function decodeSubtitleBytes(bytes: Uint8Array): string {
+export function decodeSubtitleBytes(bytes: Uint8Array, hints: EncodingHints = {}): string {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
   try {
@@ -37,10 +84,22 @@ export function decodeSubtitleBytes(bytes: Uint8Array): string {
   } catch {
     /* not UTF-8 */
   }
-  const label = looksCyrillic(bytes) ? "windows-1251" : "windows-1252";
-  try {
-    return new TextDecoder(label).decode(bytes);
-  } catch {
-    return new TextDecoder("utf-8").decode(bytes);
+  const declared = hints.encoding?.trim().toLowerCase() ?? "";
+  const said = /^(utf-?8|ascii|us-ascii|)$/.test(declared) ? undefined : [declared.replace(/^cp-?/, "windows-"), declared].find((l) => decodeAs(l, bytes.subarray(0, 1)) !== undefined);
+  const ofLang = PAGES.find(([, langs]) => hints.lang !== undefined && langs.includes(hints.lang))?.[0];
+  const byLetters = looksCyrillic(bytes) ? "windows-1251" : "windows-1252";
+  let label = said ?? ofLang ?? byLetters;
+  let best = LEAST_WORDS;
+  // the likely ones first: a tie (German reads the same in two of them) stays with them
+  const order = [label, byLetters, ...PAGES.map(([l]) => l)];
+  const sample = bytes.subarray(0, SAMPLE_BYTES);
+  for (const l of new Set(order)) {
+    const langs = PAGES.find(([p]) => p === l)?.[1];
+    const score = langs ? readsAs(decodeAs(l, sample) ?? "", langs) : 0;
+    if (score > best) {
+      best = score;
+      label = l;
+    }
   }
+  return decodeAs(label, bytes) ?? new TextDecoder("utf-8").decode(bytes);
 }

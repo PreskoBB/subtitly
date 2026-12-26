@@ -468,6 +468,7 @@
   "overlay.show": "Afficher",
   "overlay.hoverHint": "Survolez ici pour le décalage et la taille",
   "overlay.uncertainHint": "Le décalage est peut-être faux : utilisez Plus tôt / Plus tard",
+  "overlay.jumpHint": "Sous-titres en avance ? Mettez en pause, puis relancez.",
   "overlay.confirm": "Sous-titres trouvés pour « {title} ». Est-ce bien ce que vous regardez ?",
   "overlay.yesShow": "Oui, afficher",
   "overlay.no": "Non",

@@ -468,6 +468,7 @@
   "overlay.show": "Tonen",
   "overlay.hoverHint": "Ga hier staan voor timing en grootte",
   "overlay.uncertainHint": "De timing klopt misschien niet: gebruik Eerder / Later",
+  "overlay.jumpHint": "Ondertitels te vroeg? Pauzeer en speel weer af.",
   "overlay.confirm": "Ondertitels gevonden voor „{title}”. Kijk je daarnaar?",
   "overlay.yesShow": "Ja, tonen",
   "overlay.no": "Nee",

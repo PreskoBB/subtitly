@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import { decodeSubtitleBytes, parseSubtitles } from "../formats/index.js";
 import { normalizeLangCode } from "../lang.js";
 import type { Cue } from "../types.js";
@@ -130,8 +133,33 @@ export async function extractSubtitleTrack(path: string, track: Pick<SubtitleTra
 
 /** Convert a standalone subtitle file ffmpeg understands (ass, ssa, sub, sbv...) into cues. */
 export async function convertSubtitleFile(path: string, env: NodeJS.ProcessEnv = process.env): Promise<Cue[]> {
-  const res = await runChecked(ffmpegPath(env), ["-hide_banner", "-nostdin", "-v", "error", "-i", path, "-f", "srt", "pipe:1"], { binaryStdout: true });
-  return parseSubtitles(decodeSubtitleBytes(res.stdout), "x.srt");
+  const convert = async (file: string): Promise<Cue[]> => {
+    const res = await runChecked(ffmpegPath(env), ["-hide_banner", "-nostdin", "-v", "error", "-i", file, "-f", "srt", "pipe:1"], { binaryStdout: true });
+    return parseSubtitles(decodeSubtitleBytes(res.stdout), "x.srt");
+  };
+  const text = await oldEncodingText(path);
+  if (text === undefined) return convert(path);
+  // ffmpeg reads only UTF-8 and stops at the first accented letter of anything else: give it the same file in UTF-8
+  const dir = await mkdtemp(join(tmpdir(), "subtitly-sub-"));
+  try {
+    const copy = join(dir, `file${extname(path)}`);
+    await writeFile(copy, text, "utf8");
+    return await convert(copy);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** The text of a subtitle file saved in an old 8-bit encoding; undefined when ffmpeg can read the file as it is (UTF-8, UTF-16, or pictures: VobSub is a .sub too). */
+async function oldEncodingText(path: string): Promise<string | undefined> {
+  const bytes = await readFile(path).catch(() => undefined);
+  if (!bytes || bytes.includes(0)) return undefined;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return undefined;
+  } catch {
+    return decodeSubtitleBytes(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  }
 }
 
 export { ProcessError, run };

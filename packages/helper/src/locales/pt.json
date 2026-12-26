@@ -468,6 +468,7 @@
   "overlay.show": "Mostrar",
   "overlay.hoverHint": "Passe o rato aqui para o acerto e o tamanho",
   "overlay.uncertainHint": "O acerto pode não estar certo: use Mais cedo / Mais tarde",
+  "overlay.jumpHint": "Legendas adiantadas? Pause e volte a reproduzir.",
   "overlay.confirm": "Encontradas legendas para «{title}». É isso que está a ver?",
   "overlay.yesShow": "Sim, mostrar",
   "overlay.no": "Não",

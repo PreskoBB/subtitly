@@ -1,6 +1,6 @@
 import { visibleLength } from "../formats/text.js";
 import { type LineBreakOptions, formatCueText } from "../postprocess/linebreak.js";
-import { danglingWeight, endsSentence, startsWithConjunction } from "../postprocess/stopwords.js";
+import { CLOSING_MARKS, SENTENCE_MARKS, danglingWeight, endsSentence, startsWithConjunction } from "../postprocess/stopwords.js";
 import { type TimingOptions, normalizeTiming, readingChars } from "../postprocess/timing.js";
 import type { Cue, Word } from "../types.js";
 import { joinWords, needsSpace } from "./join.js";
@@ -154,12 +154,14 @@ export function buildCues(input: readonly Word[], options: CueBuilderOptions = {
   return composeTimed(groups, o, lb);
 }
 
+const PUNCTUATION_ONLY = new RegExp(`^[\\s,;:、，；：،؛${SENTENCE_MARKS}${CLOSING_MARKS}-]+$`);
+
 /** Pure punctuation tokens ("." "...") ride on the word before them instead of becoming cues of their own. */
 function attachPunctuation(words: readonly Word[]): Word[] {
   const out: Word[] = [];
   for (const w of words) {
     const prev = out[out.length - 1];
-    if (prev && /^[\s.,;:!?…"'”’)\]»-]+$/.test(w.text) && /[\p{L}\p{N}]/u.test(prev.text)) {
+    if (prev && PUNCTUATION_ONLY.test(w.text) && /[\p{L}\p{N}]/u.test(prev.text)) {
       out[out.length - 1] = { ...prev, text: prev.text + w.text, end: Math.max(prev.end, w.end) };
       continue;
     }
@@ -388,6 +390,9 @@ type ResolvedOptions = Required<
 > &
   CueBuilderOptions;
 
+/** A comma, a semicolon or a colon: a good place inside a sentence to go on in the next cue. */
+const PART_END = new RegExp(`[,;:、，；：،؛][${CLOSING_MARKS}]*$`);
+
 /** Cut one sentence into cue-sized pieces. */
 function splitUnit(unit: Word[], o: ResolvedOptions, lang?: string): Word[][] {
   const n = unit.length;
@@ -447,7 +452,7 @@ function splitUnit(unit: Word[], o: ResolvedOptions, lang?: string): Word[][] {
       if (j < n) {
         const tok = (unit[j - 1] as Word).text;
         const nextW = unit[j] as Word;
-        if (/[,;:]["'”’)\]»]*$/.test(tok)) cost -= 12;
+        if (PART_END.test(tok)) cost -= 12;
         else if (endsSentence(tok)) cost -= 20;
         else if (/[—–]$/.test(tok)) cost -= 8;
         const gap = nextW.start - (unit[j - 1] as Word).end;

@@ -1,3 +1,4 @@
+import { CYRILLIC_WORDS, LATIN_WORDS, comparable } from "../langwords.js";
 import type { Cue } from "../types.js";
 
 /**
@@ -8,22 +9,63 @@ import type { Cue } from "../types.js";
 
 // ---------------------------------------------------------------- junk lines
 
-/** Lines that are adverts or site tags wherever they sit in the file. */
-const AD_PATTERNS: RegExp[] = [
+/** Subtitle sites by name: such a line is an advertisement wherever it sits, and the whole cue is the message. */
+const BRAND_ADS: RegExp[] = [
   /opensubtitles|open[_.-]subtitles|osdb\.link|subscene|addic7ed|podnapisi|subdl\.com|subf2m|subtitlecat/i,
   /subsunacs|sab\.bz|yavka\.net/i,
-  /advertis(e|ing)\s+(your|here)/i,
-  /(become|be)\s+(a\s+)?vip\s+member|support\s+us\s+and|remove\s+all\s+ads|please\s+rate\s+this\s+subtitle/i,
-  /downloaded\s+from|свалено\s+от|тегли\s+от/i,
-  /(?:www\.|https?:\/\/)\S+/i,
-  /\b[a-z0-9][a-z0-9-]{1,30}\.(?:com|net|org|info|biz|tv|io|bz|me|cc|to|ws|mx|am|lt|ru|bg|eu|app|co|xyz|ly|gg|site|online|top|club|link|ai|pro|vip|dev|us|uk|ch|cz|pl|ro|tr|gr|hr|rs|mk|ua|by|kz|fm|ms|ink|live|store|tech|space|fun|win|download|stream|subs?)\b/i,
 ];
 
-/** An advertisement of a subtitle site by name: wherever it sits, the whole cue is the message (a plain web address on one line of a cue says nothing about its other line). */
-const BRAND_ADS = AD_PATTERNS.slice(0, 2);
+/** What only an advertisement says. "Support us and we'll win this war" is a line of a film. */
+const AD_PHRASES: RegExp[] = [
+  /\badvertise\s+your\s+(?:product|brand|business|company|service|web\s?site|site)\b|^\W*advertise\s+here\b/i,
+  /\bsupport\s+us\s+and\s+become\b|\bbecome\s+(?:a\s+)?vip\s+member\s+to\b|\bbecome\s+vip\s+member\b|\bremove\s+all\s+ads\b|\bplease\s+rate\s+this\s+subtitle/i,
+];
 
-/** A line that is only a language tag, as some releases put at the end ("[ENGLISH]"). */
-const LANG_TAG_LINE = /^\W*\[?\s*(?:english|bulgarian|spanish|french|german|italian|portuguese|russian|greek|turkish|romanian|serbian|croatian|polish|czech|dutch|swedish|arabic|hebrew|hindi|korean|japanese|chinese|ukrainian|hungarian|macedonian)\s*\]?\W*$/i;
+const TLDS = "com|net|org|info|biz|tv|io|bz|me|cc|to|ws|mx|am|lt|ru|bg|eu|app|co|xyz|ly|gg|site|online|top|club|link|ai|pro|vip|dev|us|uk|ch|cz|pl|ro|tr|gr|hr|rs|mk|ua|by|kz|fm|ms|ink|live|store|tech|space|fun|win|download|stream|subs?";
+const ADDRESS = new RegExp(`(?:https?:\\/\\/|www\\.|\\bt\\.me\\/)\\S+|\\b[a-z0-9][a-z0-9-]{1,30}\\.(?:${TLDS})\\b(?:\\/\\S*)?`, "gi");
+
+/**
+ * The web addresses of a line. "He looked at me.To be honest" is a full stop with the space forgotten: an address is
+ * not written with a capital after its dot, and a line all in capitals says nothing about "ME.AM".
+ */
+function addressesIn(line: string): string[] {
+  const shouting = !/\p{Ll}/u.test(line) && /\p{Lu}.*\s.*\p{Lu}/u.test(line);
+  return (line.match(ADDRESS) ?? []).filter((a) => {
+    if (/^(?:https?:|www\.|t\.me\/)/i.test(a)) return true;
+    const [name, end] = [a.slice(0, a.indexOf(".")), a.slice(a.indexOf(".") + 1)];
+    if (/^\p{Lu}\p{Ll}/u.test(end) || (/^\p{Lu}/u.test(end) && /\p{Ll}/u.test(name))) return false;
+    return !(shouting && /^(?:to|me|am|us|by|pro|top|live|store|fun|win|space|link|club|site|online|co)\b/i.test(end));
+  });
+}
+
+/** Words around an address that make it an advertisement and not somebody talking about a web page. */
+const ABOUT_SUBTITLES = /subtitl|\bsubs?\b|субтитр|(?<!\p{L})превод|untertitel|sous-titres|sottotitoli|legendas|napisy|altyaz/iu;
+const AD_START = /^[^\p{L}\p{N}]*(?:visit|download(?:ed)?|stream|join\s+us|watch\s+(?:any|free|movies?|films?|series|online|more|full|hd|latest|new|now)|свалено|свали(?:те)?|изтегл|тегли|гледай(?:те)?|посетете|посети)(?![\p{L}\p{N}])/iu;
+const AD_WORDS = /\b(?:movies?|films?|series|online|streaming|torrents?|downloads?|sponsored|casino|betting|bonus|telegram|official|web\s?site|e-?mail|contact|enjoy|presented|ripped|encoded|synced|more\s+(?:at|info))\b|филми|сериали|онлайн|безплатно|реклама|сайт/gi;
+
+/**
+ * Is a line with a web address in it an advertisement? "I bought it on Amazon.com last week" is not. The address alone,
+ * or with a call to visit it, is. At the ends of a file, where the adverts stand, one word of theirs is enough.
+ */
+function isAddressAd(line: string, addresses: readonly string[], atEdge: boolean): boolean {
+  let rest = line;
+  for (const a of addresses) rest = rest.replace(a, " ");
+  if (!/[\p{L}\p{N}]/u.test(rest)) return true;
+  if (ABOUT_SUBTITLES.test(rest) || AD_START.test(rest)) return true;
+  const hits = (rest.match(AD_WORDS) ?? []).length;
+  return hits >= (atEdge ? 1 : 2);
+}
+
+/** Does the address on a line of its own finish the sentence of the line before ("It's called" / "Facemash.com.") or start that of the next? */
+function insideSentence(before: string | undefined, line: string, after: string | undefined): boolean {
+  const opens = before !== undefined && /[\p{L}\p{N},]["'”’]*\s*$/u.test(before) && !ABOUT_SUBTITLES.test(before) && !AD_START.test(before);
+  const goesOn = after !== undefined && /^\p{Ll}/u.test(after.trim()) && !ABOUT_SUBTITLES.test(after);
+  return (opens && !/^\W*(?:www\.|https?:)/i.test(line)) || goesOn;
+}
+
+const LANGUAGE_NAMES = "english|bulgarian|spanish|french|german|italian|portuguese|russian|greek|turkish|romanian|serbian|croatian|polish|czech|dutch|swedish|arabic|hebrew|hindi|korean|japanese|chinese|ukrainian|hungarian|macedonian";
+/** A cue that is only a language tag, as some releases put at the end ("[ENGLISH]"). "- English?" is a question. */
+const LANG_TAG_LINE = new RegExp(`^(?:[^\\p{L}\\p{N}]*[[({<*=~]\\s*(?:${LANGUAGE_NAMES})\\s*[\\])}>*=~][^\\p{L}\\p{N}]*|\\s*(?:${LANGUAGE_NAMES})\\s*|\\s*-+\\s*(?:${LANGUAGE_NAMES})\\s*-+\\s*)$`, "iu");
 
 // Release groups often type credits with letters from the wrong alphabet (Latin C and p inside a Cyrillic word).
 // Patterns are tried on the line as written and on both "all one alphabet" spellings.
@@ -36,13 +78,43 @@ function spellings(line: string): string[] {
   return out;
 }
 
-/** Credit lines ("Subtitles by X"): only removed near the start or end of the file, where credits live. */
-const CREDIT_PATTERNS: RegExp[] = [
-  /^\W*(?:sub(?:title)?s?|captions?|closed\s+captions?|translation|translated|timing|sync(?:ed|hronized|hronised)?|resync(?:ed)?|edited|encoded|ripped|corrected|created|transcribed|transcript|proofread|revised|qc|release|uploaded|fixed)\s*(?:&|and|by|from|:|-|—)/i,
-  /^\W*(?:subtítulos|subtitulos|untertitel|sous-titres|sottotitoli|legendas|ondertitels|napisy|altyazı|субтитры|перевод|переклад)\s*(?:por|von|de|di|door|by|:|-|—|от)/i,
-  /^\W*(?:субтитри(?:те)?|превод|превел|преведено|тайминг|синхрон(?:изация)?|редакция|създадено|подготвени?)\s*(?:от|за|:|-|—)/i,
-  /\b(?:sync(?:ed)?\s*(?:&|and)\s*corrected|resynced?\s+by|ripped\s+by|encoded\s+by|subbed\s+by|translated\s+by|transcribed\s+by)\b/i,
-];
+/** Words that name the work on subtitles: "Subtitles by", "Synced and corrected by", "Субтитри:". */
+const WORK = "sub(?:title)?s?|subbed|captions?|captioned|closed\\s+captions?|transcribed|transcripts?|resync(?:ed)?|synced|synchroni[sz]ed|encoded|ripped|proofread|qc|subtítulos|subtitulos|untertitel|sous-titres|sottotitoli|legendas|ondertitels|napisy|altyazı|субтитры|субтитри(?:те)?|тайминг";
+/** Words a credit shares with everyday speech ("Release Andy!", "Fixed by tomorrow"): only a name after them makes one. */
+const MAYBE_WORK =
+  "translat(?:ion|ed)|timing|sync|edited|corrected|corrections|created|revised|release|uploaded|fixed|перевод|переклад|превод|превел|преведено|синхрон(?:изация)?|редакция|създадено|подготвени?|" +
+  "traduzione|traducción|traduccion|tradução|traducao|traduction|übersetzung|vertaling|çeviri|tłumaczenie|překlad|preklad|prijevod|prevod|traducerea?|μετάφραση|fordította";
+const BY = "by|por|von|de|di|a\\s+cura\\s+di|door|от|за";
+const NOT_IN_WORD = "(?![\\p{L}\\p{N}])";
+const CREDIT = new RegExp(`^[^\\p{L}\\p{N}]*(?:\\p{L}+\\s+)?(?:${WORK})(?:\\s*[&:]|\\s+(?:and\\s.*\\sby|${BY})${NOT_IN_WORD})`, "iu");
+/** "Edited and synced by", "Fixed & Synced by": two kinds of work in a row. */
+const CREDIT_PAIR = new RegExp(`^[^\\p{L}\\p{N}]*(?:${WORK}|${MAYBE_WORK})\\s*(?:&|,|and|и)\\s*(?:${WORK}|${MAYBE_WORK})${NOT_IN_WORD}`, "iu");
+/** The same words anywhere in the line, with what follows "by" (and "Timing: X", "Subs - X"). */
+const MAYBE_CREDIT = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${WORK}|${MAYBE_WORK})(?:(\\s+(?:${BY})(?:\\s*:)?\\s+)|\\s*[:–—-]\\s*)(.+)$`, "iu");
+/** What is done by these is no credit: "Fixed by tomorrow", "Created by accident". */
+const NOBODY = /^(?:hand|noon|now|then|today|tonight|tomorrow|midnight|morning|dawn|mistake|accident|chance|force|law|default|machine|someone|somebody|anyone|everyone|him|her|me|us|them|you|it|god|nature|man|men|women|people|monks|бога?|ръка|мен|теб|него|нея|нас|вас|тях|утре|днес)$/iu;
+
+/**
+ * What stands after "by" in a credit: a name ("John Smith", "bozxphd", "GRP & Friends"), not the rest of a sentence. One
+ * word in small letters can be a nickname, but only after "by".
+ */
+function isName(text: string, afterBy: boolean): boolean {
+  const words = text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const first = (words[0] ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  if (words.length === 0 || words.length > 6 || NOBODY.test(first) || /[,?!…]/.test(text)) return false;
+  // a full stop ends a sentence, and may end two names
+  if (/\.\W*$/.test(text) && words.length !== 2) return false;
+  const nameLike = (w: string): boolean => /^[^\p{L}\p{N}]*[\p{Lu}\p{N}]/u.test(w) || /[\d_@]/.test(w);
+  if (words.length === 1) return nameLike(words[0] as string) || afterBy;
+  return words.every((w) => nameLike(w) || /^(?:and|of|the|и|от|de|von|van)$/iu.test(w));
+}
+
+/** A credit line: only removed near the start or end of the file, where credits live. */
+function isCredit(line: string): boolean {
+  if (CREDIT.test(line) || CREDIT_PAIR.test(line) || LANG_TAG_LINE.test(line)) return true;
+  const m = MAYBE_CREDIT.exec(line);
+  return !!m && isName((m[2] as string).trim(), m[1] !== undefined);
+}
 
 export interface CleanStats {
   /** Lines removed as adverts or credits. */
@@ -73,16 +145,21 @@ export function cleanCues(cues: readonly Cue[], opts: CleanOptions = {}): { cues
     let lines = cue.text.split("\n");
     const kept: string[] = [];
     let wholeCue = false;
-    for (const line of lines) {
-      const forms = spellings(line.replace(/<[^>]+>/g, ""));
-      const ad = forms.some((f) => AD_PATTERNS.some((p) => p.test(f)));
-      const credit = atEdge && forms.some((f) => CREDIT_PATTERNS.some((p) => p.test(f)) || LANG_TAG_LINE.test(f));
+    const plain = lines.map((l) => l.replace(/<[^>]+>/g, ""));
+    for (const [n, line] of lines.entries()) {
+      const forms = spellings(plain[n] as string);
+      const brand = forms.some((f) => BRAND_ADS.some((p) => p.test(f)));
+      const addresses = addressesIn(plain[n] as string);
+      // the words of an advert may stand on the line above its address ("Tired of searching for subtitles?")
+      const advert = addresses.length > 0 && isAddressAd(atEdge ? plain.join(" ") : (plain[n] as string), addresses, atEdge) && !insideSentence(plain[n - 1], plain[n] as string, plain[n + 1]);
+      const ad = brand || advert || forms.some((f) => AD_PHRASES.some((p) => p.test(f)));
+      const credit = atEdge && forms.some(isCredit);
       if (ad || credit) {
         stats.junkLines += 1;
         // At the start and end of a file an ad or credit cue is all ad or credit, including the line under it ("Subtitles by" / "SDI Media").
         // An advertisement anywhere is one message over its lines: the OpenSubtitles browser-extension ad at 1:42 is two lines, one of
         // them "Watch any video online with Open-SUBTITLES" with nothing a pattern could stop at but the brand's own spelling.
-        if (atEdge || forms.some((f) => BRAND_ADS.some((p) => p.test(f)))) wholeCue = true;
+        if (atEdge || brand) wholeCue = true;
         continue;
       }
       kept.push(line);
@@ -127,34 +204,7 @@ export interface LangGuess {
   scores: Record<string, number>;
 }
 
-const STOP: Record<string, string> = {
-  en: "the and you that for with this have not are was but what they his her she him will just from your all can there out about would know get like don't it's i'm",
-  de: "und der die das ist nicht ich sie ein eine es mit auf den dem zu für was wir aber auch noch wie ja nein hier mich dich",
-  fr: "le la les des est une pas que vous je tu il elle nous dans pour qui sur avec ce mais pas c'est j'ai qu'il être très oui non",
-  es: "el la los las que de en un una no es por con para su se lo como pero más yo tú está qué muy sí bien aquí",
-  it: "il lo la gli che di un una non è per con sono mi ti ho hai ma come più anche questo quello sì siamo cosa",
-  pt: "o os as que de em um uma não é por com para se eu você está mas como mais muito sim bem aqui isso nós também",
-  nl: "de het een en van dat ik je niet is op te zijn met voor maar er ook nog wat dit hij ze wij u ja nee",
-  ro: "și de la în cu nu este pe să un o că mai dar ce eu tu el ea noi sunt am ai pentru dacă acum da",
-  pl: "nie się to jest że na w i z do co jak ale tak ja ty on ona mnie tylko przez dla już czy go mi",
-  cs: "se je na to že ne a v s o z do já ty on ona jak ale tak jsem jsi byl jen už co nebo",
-  sk: "sa je na to že nie a v s o z do ja ty on ona ako ale tak som si bol len už čo alebo",
-  hr: "je se na da ne ja ti on ona mi smo su sam si što kako ali samo već ovo to za od",
-  sl: "je se na da ne jaz ti on ona mi smo so sem si kaj kako ampak samo že to za od",
-  hu: "a az és nem hogy egy is ez van meg de én te ő mi csak már vagy mit ki igen",
-  tr: "bir bu ve ne için ben sen o biz var yok değil çok da de mi evet hayır ama ile gibi daha",
-  sv: "och det att i en är som på av för med inte jag du han hon vi den har ett men så vad",
-  da: "og det at i en er som på af for med ikke jeg du han hun vi den har et men så hvad",
-  no: "og det at i en er som på av for med ikke jeg du han hun vi den har et men så hva",
-  fi: "ja on ei että se hän minä sinä me te he mutta kun niin kuin tai oli olen ole mitä",
-  id: "yang dan di itu ini dengan untuk tidak dari dia saya kamu kita ada apa akan ke juga",
-  bg: "да не се че на съм ще това какво той тя аз ти мога има няма беше си ми го ги ни ви със от за но като вече",
-  ru: "что это как он она мы вы ты меня тебя нет его её был была было просто уже все не на в и я с то но",
-  uk: "що це як він вона ми ви ти мене тебе ні його але був була було тільки вже все не на в і я з то",
-  sr: "је се на да не ја ти он она ми смо су сам си шта како али само већ ово то за од",
-  mk: "е се на да не јас ти тој таа ние сме се сум си што како но само веќе ова тоа за од",
-};
-const STOP_SETS: Record<string, Set<string>> = Object.fromEntries(Object.entries(STOP).map(([k, v]) => [k, new Set(v.split(" "))]));
+const STOP_SETS: Record<string, Set<string>> = Object.fromEntries(Object.entries({ ...LATIN_WORDS, ...CYRILLIC_WORDS }).map(([k, v]) => [k, new Set(v.split(" "))]));
 
 /**
  * Words that tell the neighbouring Cyrillic languages apart (the general lists above share too many words between
@@ -184,31 +234,59 @@ const MARKERS: Array<[RegExp, Record<string, number>]> = [
   [/ъ/g, { bg: 1.5 }],
   [/ß/g, { de: 2 }],
   [/[ñ¿¡]/g, { es: 2 }],
-  [/[ãõ]/g, { pt: 2 }],
+  [/ã/g, { pt: 2 }],
+  [/õ/g, { pt: 2, et: 2 }],
   [/[ăț]/g, { ro: 2 }],
   [/[łżśćź]/g, { pl: 2 }],
   [/[řěů]/g, { cs: 2 }],
   [/[őű]/g, { hu: 2 }],
   [/[ığş]/g, { tr: 2 }],
   [/ø/g, { da: 1, no: 1 }],
-  [/[äö]/g, { sv: 0.5, fi: 1, de: 0.5 }],
+  [/[äö]/g, { sv: 0.5, fi: 1, de: 0.5, et: 1 }],
+  [/ü/g, { et: 0.5, de: 0.5, tr: 0.5 }],
+  [/[ėįųū]/g, { lt: 2 }],
+  [/[āēīļņķģ]/g, { lv: 2 }],
+  [/[ơưđạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/g, { vi: 2 }],
 ];
 
-const CYRILLIC = new Set(["bg", "ru", "uk", "sr", "mk"]);
+const CYRILLIC = new Set(Object.keys(CYRILLIC_WORDS));
+
+/** Every language detectLanguage can name. */
+const DETECTED = new Set([...Object.keys(LATIN_WORDS), ...CYRILLIC, "el", "ar", "fa", "ur", "he", "ko", "th", "hi", "ja", "zh"]);
+
+/** Labels for what the word lists cannot tell apart, and what a person who asked for one can read in the other. */
+const SAME_TO_READ: string[][] = [
+  ["hr", "sr", "bs"],
+  ["id", "ms"],
+];
 
 /**
  * Does the language measured from the text agree with the one the source claimed? A different language is rejected.
  * Only a near tie is let through (below 0.25 for Latin languages, which share many short words; below 0.1 for the
- * Cyrillic ones, where letters and word lists separate a Bulgarian file from a Serbian one clearly).
+ * Cyrillic ones, where letters and word lists separate a Bulgarian file from a Serbian one clearly). A label we have no
+ * words for (Catalan, Icelandic) cannot be checked against its own language: then only a text that is plainly in
+ * another one is rejected.
  */
 export function languageAgrees(label: string | undefined, detected: LangGuess | undefined): boolean {
   if (!label || !detected || detected.lang === label) return true;
-  return detected.confidence < (CYRILLIC.has(detected.lang) && CYRILLIC.has(label) ? 0.1 : 0.25);
+  if (SAME_TO_READ.some((g) => g.includes(label) && g.includes(detected.lang))) return true;
+  if (!DETECTED.has(label)) return !(detected.confidence >= 0.5 && (detected.scores[detected.lang] ?? 0) >= 0.3);
+  // (a near tie with the label itself: Danish and Norwegian are nearly even, and neither of them is English)
+  const best = detected.scores[detected.lang] ?? 0;
+  const behind = best > 0 ? (best - (detected.scores[label] ?? 0)) / best : 1;
+  return behind < (CYRILLIC.has(detected.lang) && CYRILLIC.has(label) ? 0.1 : 0.25);
+}
+
+/** Arabic, Persian or Urdu? By the letters only one of them has: Arabic has no پ چ ژ گ, and only Urdu has ٹ ڈ ڑ ں ے. */
+function arabicScriptLanguage(sample: string, letters: number): string {
+  const share = (re: RegExp): number => (sample.match(re) ?? []).length / Math.max(1, letters);
+  if (share(/[ٹڈڑںےہ]/g) > 0.02) return "ur";
+  return share(/[پچژگ]/g) > 0.004 || share(/[یک]/g) > 0.03 ? "fa" : "ar";
 }
 
 /** Guess the language of subtitle text. Undefined when there is too little text to say. */
 export function detectLanguage(text: string): LangGuess | undefined {
-  const sample = text.slice(0, 60000).toLowerCase();
+  const sample = comparable(text.slice(0, 60000));
   const letters = [...sample.matchAll(/\p{L}/gu)].length;
   if (letters < 120) return undefined;
   const count = (re: RegExp): number => (sample.match(re) ?? []).length;
@@ -225,10 +303,11 @@ export function detectLanguage(text: string): LangGuess | undefined {
       const c = count(re);
       if (c > best[1]) best = [code, c];
     }
+    if (best[0] === "ar") best[0] = arabicScriptLanguage(sample, best[1]);
     if (best[1] / total > 0.3) return { lang: best[0], confidence: Math.min(1, best[1] / total), scores: { [best[0]]: best[1] / total } };
     return undefined;
   }
-  const family = cyr >= lat ? ["bg", "ru", "uk", "sr", "mk"] : Object.keys(STOP).filter((k) => !["bg", "ru", "uk", "sr", "mk"].includes(k));
+  const family = Object.keys(cyr >= lat ? CYRILLIC_WORDS : LATIN_WORDS);
   const words = sample.match(/[\p{L}'’]+/gu) ?? [];
   const nWords = Math.max(1, words.length);
   const scores: Record<string, number> = {};
