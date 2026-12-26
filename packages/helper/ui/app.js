@@ -570,12 +570,15 @@ function stepMark(s) {
 
 /** What the "read" step said when the text came from the sound; any other outcome there means subtitles were found. */
 const FROM_SOUND = new Set(["detail.transcribe", "detail.listenChosen", "detail.transcriptReused", "detail.urlAudio", "detail.streamAudio", "detail.firstMinutes"]);
+/** The sound of a link or a page is fetched first and listened to after: the step has a progress only from the listening on. */
+const FETCHED_SOUND = new Set(["detail.urlAudio", "detail.streamAudio"]);
+const fetchingSound = (s) => s.id === "read" && s.state === "active" && typeof s.progress !== "number" && FETCHED_SOUND.has(s.detail?.key);
 
 function stepHtml(s) {
   // subtitles found (online, next to the film, inside it, on the page): the step says that, not "Reading the film"
   const found = s.id === "read" && s.state === "done" && s.detail && !FROM_SOUND.has(s.detail.key);
   const name = found ? msg(s.detail) : t(`step.${s.id}`);
-  const detail = found ? "" : s.state === "skipped" ? (s.detail ? msg(s.detail) : t("step.skipped")) : s.detail && s.state !== "pending" ? msg(s.detail) : "";
+  const detail = found ? "" : fetchingSound(s) ? t("overlay.step.sound") : s.state === "skipped" ? (s.detail ? msg(s.detail) : t("step.skipped")) : s.detail && s.state !== "pending" ? msg(s.detail) : "";
   let bar = "";
   if (s.state === "active" && (s.id === "read" || s.id === "translate")) {
     bar = typeof s.progress === "number" ? `<div class="bar"><i style="--p:${s.progress.toFixed(3)}"></i></div>` : `<div class="bar unknown"><i></i></div>`;

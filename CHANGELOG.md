@@ -3,6 +3,18 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.13
+
+Old French, German and Spanish subtitle files are read correctly.
+
+- **Subtitle files that are not UTF-8.** Files in French, German, Spanish, Italian, Portuguese, Swedish and other Western
+  languages saved in the old Windows encoding were read as Cyrillic, so every accented letter came out wrong. Subtitly
+  now looks at where those letters stand in the words. Bulgarian, Russian and Ukrainian files are read as before.
+  Reported by SmallyBoii (issue 8).
+- The app's window says "Fetching the sound" while the sound of a link or a page is downloaded, and "Listening" only
+  once it is being listened to (issue 6).
+- Setup: the Opera GX picture for "Load unpacked" shows which button to click (issue 7).
+
 ## 0.2.12
 
 Subtitles from the sound for a video in any browser, the part you are watching first, and prices that hold.

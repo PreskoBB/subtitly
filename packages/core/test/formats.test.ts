@@ -174,6 +174,40 @@ describe("the long-talk fixtures (real caption timing, made-up words)", () => {
 });
 
 describe("decodeSubtitleBytes", () => {
+  /** The bytes of a text in an old 8-bit encoding (TextEncoder only writes UTF-8). */
+  const bytesIn = (label: string, text: string): Uint8Array => {
+    const one = new TextDecoder(label);
+    const table = new Map(Array.from({ length: 256 }, (_, b) => [one.decode(Uint8Array.of(b)), b] as const));
+    return Uint8Array.from([...text].map((c) => {
+      const b = table.get(c);
+      if (b === undefined) throw new Error(`${c} is not in ${label}`);
+      return b;
+    }));
+  };
+
+  it.each([
+    ["French", "Où étais-tu ? Ça va, garçon."],
+    ["French, accents next to each other", "Elle a été créée là-bas."],
+    ["French, capitals", "À BIENTÔT, CHÈRE ÉLÈVE"],
+    ["German", "Schöne Grüße! Das ist für dich"],
+    ["Spanish", "¿Dónde está el niño?"],
+    ["Swedish", "Var är du? Jag går hem på lördag."],
+    ["Portuguese", "Não, você não está só."],
+    ["one short line", "À toi."],
+  ])("reads windows-1252: %s", (_name, text) => {
+    expect(decodeSubtitleBytes(bytesIn("windows-1252", text))).toBe(text);
+  });
+
+  it.each([
+    ["Bulgarian", "Къде беше? Чаках те цял ден."],
+    ["one word in font tags", '<font color="#ffffff" face="Arial"><i>Не!</i></font>'],
+    ["Latin names around it", "John McClane, Los Angeles Police Department и Holly Gennero са тук."],
+    ["Russian", "Где ты был? Я ждала."],
+    ["Ukrainian", "Де ти був? Я чекала їх."],
+  ])("reads windows-1251: %s", (_name, text) => {
+    expect(decodeSubtitleBytes(bytesIn("windows-1251", text))).toBe(text);
+  });
+
   it("reads UTF-8, UTF-16 and windows-1251", () => {
     expect(decodeSubtitleBytes(new TextEncoder().encode("Здравей"))).toBe("Здравей");
     const utf16 = new Uint8Array([0xff, 0xfe, 0x48, 0x00, 0x69, 0x00]);

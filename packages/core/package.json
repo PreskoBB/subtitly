@@ -1,6 +1,6 @@
 {
   "name": "@subtitly/core",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Subtitly core: subtitle formats, cue building, post-processing, translation and ASR plumbing. Pure pipeline runs in browsers and Node; ./node holds ffmpeg, files and the dev CLI.",
   "type": "module",
   "license": "MIT",
