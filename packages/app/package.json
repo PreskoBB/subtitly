@@ -1,7 +1,7 @@
 {
   "name": "@subtitly/app",
   "productName": "Subtitly",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Subtitly: subtitles for any video, in your language.",
   "author": "Subtitly",
   "license": "MIT",
