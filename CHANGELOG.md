@@ -3,6 +3,22 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.14
+
+The right episode's subtitles, and films with a language in their title are found.
+
+All four were reported by SmallyBoii.
+
+- **A season with one Subs folder.** A video could get another episode's subtitles, because the first file in the right
+  language was taken. Now only files of the same episode count, and files that name no episode ("2_English.srt") come
+  after them. Next to the video, "Alien 3.en.srt" is no longer taken for Alien (issue 9).
+- **Titles with a language or a word like Complete in them.** "The Italian Job" was searched for as "The", and "A Complete
+  Unknown" as "A". Such a word is now part of the title when it stands before the year (issue 10).
+- **The language of a file in a Subs folder** is read from the end of its name: "No.Time.to.Die.2021.en.srt" is English,
+  not Norwegian, so Subtitly no longer offers a paid translation of subtitles that are already there (issue 11).
+- **Lines in Chinese, Japanese and Thai** break between words: a Latin word in them stays whole, and a Thai letter keeps
+  its marks (issue 12).
+
 ## 0.2.13
 
 Old French, German and Spanish subtitle files are read correctly.
