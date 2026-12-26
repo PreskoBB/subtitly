@@ -468,6 +468,7 @@
   "overlay.show": "Arată",
   "overlay.hoverHint": "Treci cu mouse-ul aici pentru sincronizare și mărime",
   "overlay.uncertainHint": "Sincronizarea poate fi greșită: folosește Mai devreme / Mai târziu",
+  "overlay.jumpHint": "Subtitrările o iau înainte? Pune pauză și pornește din nou.",
   "overlay.confirm": "Am găsit subtitrări pentru „{title}”. Asta te uiți?",
   "overlay.yesShow": "Da, arată",
   "overlay.no": "Nu",

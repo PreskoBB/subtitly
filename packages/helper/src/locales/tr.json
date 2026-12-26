@@ -468,6 +468,7 @@
   "overlay.show": "Göster",
   "overlay.hoverHint": "Zamanlama ve boyut için buraya gelin",
   "overlay.uncertainHint": "Zamanlama kaymış olabilir: Daha erken / Daha geç kullanın",
+  "overlay.jumpHint": "Altyazılar erken mi? Bir kez duraklatıp yeniden oynatın.",
   "overlay.confirm": "“{title}” için altyazı bulundu. İzlediğiniz bu mu?",
   "overlay.yesShow": "Evet, göster",
   "overlay.no": "Hayır",

@@ -10,6 +10,7 @@ local sub = os.getenv("SUBTITLY_TEST_SUB")
 local home = os.getenv("SUBTITLY_HOME")
 local t0 = os.time()
 local phase = 0
+local again = false
 local KEY_F9 = 0x002F0000
 local KEY_F8 = 0x002E0000
 
@@ -51,8 +52,14 @@ SUBTITLY_TEST_HOOK = function(S)
     vlc.var.set(vlc.object.libvlc(), "key-pressed", KEY_F9)
     log("pressed F9")
   end
+  -- the same key again, with no other key in between: a second try has to work too
+  if phase == 3 and not again and now >= 13 then
+    again = true
+    vlc.var.set(vlc.object.libvlc(), "key-pressed", KEY_F9)
+    log("pressed F9 again")
+  end
   -- the app finished the job: the status file says so and names the subtitle file
-  if phase == 3 and now >= 14 then
+  if phase == 3 and now >= 15 then
     phase = 4
     local f = io.open(home .. "\\vlc\\status.tsv", "wb")
     local uri = item:uri()

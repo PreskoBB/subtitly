@@ -6,7 +6,7 @@ import { parseVtt, writeVtt } from "./vtt.js";
 export { parseSrt, writeSrt, type WriteSrtOptions } from "./srt.js";
 export { parseVtt, writeVtt, type WriteVttOptions } from "./vtt.js";
 export type { ParseOptions } from "./parse.js";
-export { decodeSubtitleBytes } from "./encoding.js";
+export { type EncodingHints, decodeSubtitleBytes } from "./encoding.js";
 export { formatSrtTimecode, formatVttTimecode, parseTimecode } from "./timecode.js";
 export { cleanTags, decodeEntities, plainText, stripAssTags, visibleLength } from "./text.js";
 

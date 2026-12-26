@@ -468,6 +468,7 @@
   "overlay.show": "Show",
   "overlay.hoverHint": "Hover here for timing and size",
   "overlay.uncertainHint": "Timing may be off: use Earlier / Later",
+  "overlay.jumpHint": "Subtitles early? Pause and play once.",
   "overlay.confirm": "Found subtitles for “{title}”. Is that what you're watching?",
   "overlay.yesShow": "Yes, show",
   "overlay.no": "No",

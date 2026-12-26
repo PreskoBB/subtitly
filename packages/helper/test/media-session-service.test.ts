@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LiveStreamError } from "../src/errors.js";
 import { type Job, freshSteps } from "../src/jobs.js";
-import { MediaSessionService, type OverlayVideo, matchedTitle } from "../src/media-session-service.js";
+import { MediaSessionService, type OverlayVideo, matchedTitle, pageKind } from "../src/media-session-service.js";
 import { defaultSettings } from "../src/settings.js";
 import type { TitleRequest, TitleResponse } from "../src/title-search.js";
 
@@ -20,7 +20,7 @@ afterEach(async () => {
 interface Setup {
   route?: string;
   estimate?: number;
-  precheckThrows?: boolean;
+  precheckThrows?: boolean | (() => Error);
   search?: (r: TitleRequest) => Partial<TitleResponse>;
   /** how each created job ends: done (with the file), or an error code with the job's own estimate */
   jobEnds?: (n: number) => { state: "done" } | { state: "error"; code: string; estimateUsd?: number };
@@ -34,9 +34,11 @@ async function setup(o: Setup = {}) {
   const created: Array<Record<string, unknown>> = [];
   const subs: Array<(j: Job) => void> = [];
   const searches: TitleRequest[] = [];
+  const prechecks: string[] = [];
   const jobs = {
-    precheck: async () => {
-      if (o.precheckThrows) throw new Error("Unsupported URL");
+    precheck: async (r: { url?: string }) => {
+      prechecks.push(r.url ?? "");
+      if (o.precheckThrows) throw typeof o.precheckThrows === "function" ? o.precheckThrows() : new Error("Unsupported URL");
       return { route: (o.route ?? "transcribe") as "transcribe", estimateUsd: o.estimate ?? 0.12, title: "x" };
     },
     create: (r: Record<string, unknown>) => {
@@ -63,7 +65,7 @@ async function setup(o: Setup = {}) {
   };
   const settings = { ...defaultSettings(), subtitleLang: "bg" };
   const svc = new MediaSessionService({ jobs: jobs as never, titleSearch, settings: () => settings, home });
-  return { svc, created, searches, home };
+  return { svc, created, searches, prechecks, home };
 }
 
 const chosen = (o: Record<string, unknown> = {}): Partial<TitleResponse> => ({
@@ -102,6 +104,28 @@ describe("subtitles for what's playing", () => {
   it("goes on with the title search when the link path cannot read the page", async () => {
     const { svc } = await setup({ precheckThrows: true, search: () => chosen() });
     expect((await svc.find({ ...video, url: "https://stream.example/film/1" })).state).toBe("confirm");
+  });
+
+  it("asks yt-dlp once about a kind of page it has no extractor for (2 to 3 seconds each time), and goes on asking about others", async () => {
+    let says = "ERROR: No suitable extractor found for URL https://x.example/watch/tv/1/2/8";
+    const { svc, prechecks } = await setup({ precheckThrows: () => new Error(says), search: () => chosen() });
+    const at = (url: string, n: number): OverlayVideo => ({ ...video, key: `chrome|film ${n}|360`, url });
+    await svc.find(at("https://x.example/watch/tv/1/2/8", 1));
+    const steps: string[] = [];
+    expect((await svc.find(at("https://x.example/watch/tv/62560/1/3", 2), (s) => steps.push(s))).state).toBe("confirm");
+    expect(prechecks).toEqual(["https://x.example/watch/tv/1/2/8"]);
+    expect(steps).toEqual(["search"]);
+    // another kind of page of the same site may be one yt-dlp reads, and a failure of another kind says nothing for the next time
+    says = "ERROR: unable to download webpage: timed out";
+    await svc.find(at("https://x.example/news/5", 3));
+    await svc.find(at("https://x.example/news/6", 4));
+    expect(prechecks.slice(1)).toEqual(["https://x.example/news/5", "https://x.example/news/6"]);
+  });
+
+  it("a page's kind is its site and path without the names and numbers", () => {
+    expect(pageKind("https://www.x.example/watch/tv/62560/2/8?t=1")).toBe("x.example/watch/tv/*/*/*");
+    expect(pageKind("https://x.example/watch/mr-robot-season-2")).toBe("x.example/watch/*");
+    expect(pageKind("https://x.example/")).toBe("x.example");
   });
 
   it("never searches the subtitle sites by title on a video platform page", async () => {
@@ -432,6 +456,37 @@ describe("from the sound: one click away wherever the person could end up withou
     // nothing runs any more: a second Stop does nothing
     e.svc.stopPaid(watched);
     expect(e.cancelled).toEqual(["j1"]);
+  });
+
+  it("the app is quit while it makes subtitles: after the next start the card asks about that video again (issue 4)", async () => {
+    const e = await engine();
+    await e.svc.markAnswered(watched.key);
+    void e.svc.makeSound(watched);
+    await new Promise((r) => setTimeout(r, 60));
+    e.svc.appQuits();
+    e.emit({ state: "cancelled" });
+    await new Promise((r) => setTimeout(r, 30));
+    const settings = { ...defaultSettings(), subtitleLang: "bg" };
+    const start = () => new MediaSessionService({ jobs: {} as never, settings: () => settings, home: e.home });
+    expect(await start().mayAsk(watched.key)).toBe(true);
+    // the list was taken over, not forgotten: it holds for the start after that too, and an answer is an answer again
+    const third = start();
+    expect(await third.mayAsk(watched.key)).toBe(true);
+    await third.markAnswered(watched.key);
+    expect(await start().mayAsk(watched.key)).toBe(false);
+  });
+
+  it("a job that ended by itself, or by Stop, leaves the answer as it is", async () => {
+    for (const state of ["cancelled", "error"] as const) {
+      const e = await engine();
+      await e.svc.markAnswered(watched.key);
+      const made = e.svc.makeSound(watched);
+      await new Promise((r) => setTimeout(r, 30));
+      e.emit({ state });
+      await made;
+      const settings = { ...defaultSettings(), subtitleLang: "bg" };
+      expect(await new MediaSessionService({ jobs: {} as never, settings: () => settings, home: e.home }).mayAsk(watched.key), state).toBe(false);
+    }
   });
 
   it("a page the link path reads keeps the link path's own way to its sound (yt-dlp), with its price", async () => {

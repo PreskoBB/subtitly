@@ -1,6 +1,9 @@
 import { usesNoWordSpaces } from "../lang.js";
 
-const CLOSING = /^[,.;:!?%)\]}»”’…،。、！？]+$/;
+const CLOSING = /^[,.;:!?%)\]}»”’…،؛؟۔।॥。｡、，；：！？」』）】]+$/;
+/** Chinese and Japanese marks carry their own room: no space after them, nor before an opening one. */
+const WIDE_END = /[。｡、，；：！？「『（【」』）】]$/;
+const WIDE_START = /^[「『（【]/;
 const CONTRACTION = /^['’][a-z]{1,3}$/i;
 const OPENING = /^[(\[{«“‘¿¡]+$/;
 
@@ -10,6 +13,7 @@ export function needsSpace(prev: string, cur: string): boolean {
   const c = cur.trim();
   if (p === "" || c === "") return false;
   if (CLOSING.test(c) || CONTRACTION.test(c) || OPENING.test(p)) return false;
+  if (WIDE_END.test(p) || WIDE_START.test(c)) return false;
   if (usesNoWordSpaces(p) && usesNoWordSpaces(c)) return false;
   return true;
 }

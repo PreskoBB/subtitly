@@ -1,6 +1,7 @@
 import { ModelReplyError } from "../errors.js";
 import { plainText } from "../formats/text.js";
 import { languageName } from "../lang.js";
+import { CLOSING_MARKS, SENTENCE_MARKS } from "../postprocess/stopwords.js";
 import type { Cue } from "../types.js";
 import { type Bible, type PromptVersion, languageGuidance, renderBible } from "./bible.js";
 import { type ChatClient, type ChatMessage, type ReasoningEffort, reasoningAllowance, resolveEffort } from "./chat.js";
@@ -35,8 +36,10 @@ export function isTranslatable(cue: Cue): boolean {
   return /\p{L}/u.test(plainText(cue.text));
 }
 
+const SENTENCE_END = new RegExp(`[${SENTENCE_MARKS}][${CLOSING_MARKS}]*$`);
+
 function endsSentenceText(text: string): boolean {
-  return /[.!?…]["'”’)\]»]*\s*$/.test(plainText(text).trim());
+  return SENTENCE_END.test(plainText(text).trim());
 }
 
 /**

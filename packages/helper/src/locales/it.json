@@ -468,6 +468,7 @@
   "overlay.show": "Mostra",
   "overlay.hoverHint": "Passa qui per sincronia e dimensione",
   "overlay.uncertainHint": "La sincronia potrebbe non essere esatta: usa Prima / Dopo",
+  "overlay.jumpHint": "Sottotitoli in anticipo? Metti in pausa e riprendi.",
   "overlay.confirm": "Trovati sottotitoli per «{title}». È quello che stai guardando?",
   "overlay.yesShow": "Sì, mostra",
   "overlay.no": "No",

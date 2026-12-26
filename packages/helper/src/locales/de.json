@@ -468,6 +468,7 @@
   "overlay.show": "Anzeigen",
   "overlay.hoverHint": "Hier zeigen für Timing und Größe",
   "overlay.uncertainHint": "Das Timing stimmt vielleicht nicht: Früher / Später verwenden",
+  "overlay.jumpHint": "Untertitel zu früh? Einmal pausieren und weiterspielen.",
   "overlay.confirm": "Untertitel für „{title}“ gefunden. Schaust du das gerade?",
   "overlay.yesShow": "Ja, anzeigen",
   "overlay.no": "Nein",

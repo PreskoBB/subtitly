@@ -104,9 +104,9 @@ describe.runIf(process.platform === "win32" && !!VLC && existsSync(clip))("the V
     expect(uri).toMatch(/^file:\/\/\//);
     expect(decodeURIComponent(uri).toLowerCase()).toContain("clip.mp4");
 
-    // F8 did nothing, F9 started the job for the same film
+    // F8 did nothing, F9 started the job for the same film, and so did a second F9 right after it (issue 15)
     const jobs = seen.filter((s) => s.path === "/api/jobs");
-    expect(jobs).toHaveLength(1);
+    expect(jobs).toHaveLength(2);
     expect(jobs[0]?.token).toBe(TOKEN);
     expect(JSON.parse(jobs[0]?.body ?? "{}")).toEqual({ uri, source: "vlc" });
     expect(r.log).toContain("SUBTITLY-TEST pressed F9");
@@ -125,7 +125,7 @@ describe.runIf(process.platform === "win32" && !!VLC && existsSync(clip))("the V
     expect(seen.filter((s) => s.path === "/api/vlc/offer")).toHaveLength(0);
     expect(r.log).not.toContain("Need subtitles? Press F9");
     // F9 still works: it is the person's own request
-    expect(seen.filter((s) => s.path === "/api/jobs")).toHaveLength(1);
+    expect(seen.filter((s) => s.path === "/api/jobs")).toHaveLength(2);
   }, 150_000);
 
   it("the app is not running: the only thing left is a line of on-screen text that names the key", async () => {

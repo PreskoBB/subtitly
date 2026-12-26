@@ -34,12 +34,13 @@ export function tidyText(text: string, lang?: string): string {
 /**
  * Post-process translated cues. Ids, order, count and speakers are untouched
  * (translation is 1:1 with the source); text is cleaned and laid out, timing is
- * normalised (short cues extended into the following gap, minimum gap kept).
+ * normalised (short cues extended into the following gap, minimum gap kept; cues the
+ * source shows at the same time stay on screen together).
  */
 export function postProcessCues(cues: readonly Cue[], opts: PostProcessOptions = {}): Cue[] {
   const lb: LineBreakOptions = { maxChars: opts.maxChars, maxLines: opts.maxLines, lang: opts.lang };
   const formatted = cues.map((c) => ({ ...c, text: formatCueText(tidyText(c.text, opts.lang), lb) }));
-  return opts.keepTiming ? formatted : normalizeTiming(formatted, opts);
+  return opts.keepTiming ? formatted : normalizeTiming(formatted, { keepOverlaps: true, ...stripUndefined(opts) });
 }
 
 export type LintKind = "empty" | "lines" | "line-length" | "cps" | "short" | "long" | "overlap" | "gap" | "script";

@@ -66,7 +66,7 @@ function listFor(lang?: string): WeightMap {
 /** Strip surrounding quotes/brackets/tags but NOT trailing punctuation: punctuation means a natural pause. */
 function bareWord(token: string): { word: string; endsWithPause: boolean } {
   const noTags = token.replace(/<\/?[a-z][^>]*>/gi, "");
-  const endsWithPause = /[,;:.!?…—–\-]["'”’)\]»]*$/.test(noTags);
+  const endsWithPause = PAUSE_END.test(noTags);
   const word = noTags.replace(/^["'“‘(\[«¿¡]+/, "").replace(/["'”’)\]»]+$/, "").toLowerCase();
   return { word, endsWithPause };
 }
@@ -134,8 +134,15 @@ const ABBREV = new Set([
   "г", "гр", "ул", "бул", "св", "напр", "т.е", "т.н", "проф", "доц", "д-р", "инж", "бр", "стр", "вж", "срв", "т.к",
 ]);
 
+/** The marks a sentence ends with: Latin and Cyrillic, Chinese and Japanese, Hindi, Arabic and Persian, Urdu. */
+export const SENTENCE_MARKS = ".!?…。！？｡।॥؟۔";
+/** What may still follow such a mark: closing quotes and brackets (written for use inside a character class). */
+export const CLOSING_MARKS = "\"'”’)\\]»」』）】";
+const PAUSE_END = new RegExp(`[,;:、，；：،؛—–${SENTENCE_MARKS}-][${CLOSING_MARKS}]*$`);
+const SENTENCE_END = new RegExp(`^(.*?)([${SENTENCE_MARKS}]+)([${CLOSING_MARKS}]*)$`);
+
 export function endsSentence(token: string): boolean {
-  const m = /^(.*?)([.!?…]+)(["'”’)\]»]*)$/.exec(token.replace(/<\/?[a-z][^>]*>/gi, ""));
+  const m = SENTENCE_END.exec(token.replace(/<\/?[a-z][^>]*>/gi, ""));
   if (!m) return false;
   const body = (m[1] as string).toLowerCase().replace(/^["'“‘(\[«¿¡]+/, "");
   const terminal = m[2] as string;

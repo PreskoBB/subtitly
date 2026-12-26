@@ -339,7 +339,7 @@ export async function fetchCandidate(c: RankedCandidate, providers: readonly Sub
     const wrongSeason = p.season !== undefined && o.season !== undefined && p.season !== o.season;
     if (wrongEpisode || wrongSeason) throw new Error(`the archive has no file for season ${o.season ?? "?"} episode ${o.episode}`);
   }
-  const parsed = parseSubtitleFile(entry, c.encoding, c.fps);
+  const parsed = parseSubtitleFile(entry, { lang: c.lang, ...(c.encoding ? { encoding: c.encoding } : {}) }, c.fps);
   if (parsed.cues.length === 0) throw new Error(`could not read any subtitles from ${entry.name}`);
   const { cues, stats } = cleanCues(parsed.cues, o.clean);
   const detected = detectLanguage(cues.map((x) => x.text).join("\n"));

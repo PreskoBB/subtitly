@@ -3,6 +3,33 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.15
+
+No more lines missing from the subtitles, and old files in more languages are read correctly.
+
+Most of these were reported by SmallyBoii.
+
+- **The advert clean-up removed real dialogue.** "I bought it on Amazon.com last week", "Release Andy right now!" and
+  "He looked at me.To be honest" were taken for adverts and credits. An address in a sentence now stays, and a credit
+  needs a name after it (issue 18).
+- **Two subtitles at the same time.** When a sign or a second speaker was on screen together with another line, the first
+  one was cut to 0.2 seconds. Both now stay, also in the browser extension, which showed only one of them (issue 16).
+- **Old files in more languages.** Subtitle files in Greek, Polish, Czech, Slovak, Hungarian, Romanian, Croatian,
+  Slovenian, Turkish, Lithuanian, Latvian, Hebrew and Arabic that are not UTF-8 are read with the right letters
+  (issue 13). Old .sub, .ass, .ssa and .smi files next to a film, Bulgarian ones too, could not be read at all and now can.
+- **Persian, Vietnamese, Estonian, Albanian, Lithuanian and Latvian** subtitles found online are no longer rejected as
+  another language. Neither is Serbian in Latin letters (issue 17).
+- **Film names on web pages.** "Free Guy" was searched for as "Guy", "The Watch" as "Netflix", and "Mission: Impossible -
+  Fallout" without its second half and its year. Titles that are numbers (24, 9-1-1, 1917) work too (issue 19).
+- **Japanese, Chinese, Hindi, Arabic and Urdu** subtitles made from the sound are split where a sentence ends, and
+  Japanese has no space after its full stop (issue 20).
+- **VLC:** F9 works every time, not only the first time (issue 15).
+- **Quitting in the middle of a job:** the card over the video comes back after the next start (issue 4).
+- **Get subtitles** asks yt-dlp only once about a kind of page it does not know. That saves 2 to 3 seconds on every other
+  video of that site until the app is closed (issue 5).
+- **Firefox:** subtitles can run early after a jump, because Firefox does not say when the picture goes on. Subtitly cannot
+  see that, so it now says how to set it right: pause and play once (issue 2).
+
 ## 0.2.14
 
 The right episode's subtitles, and films with a language in their title are found.

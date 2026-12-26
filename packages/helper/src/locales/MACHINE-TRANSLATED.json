@@ -230,7 +230,8 @@
       "overlay.nextMinutes",
       "detail.nextMinutes",
       "ask.rest",
-      "overlay.paidRest"
+      "overlay.paidRest",
+      "overlay.jumpHint"
     ],
     "overlayNote": "the tray.overlay*, overlay.*, settings.overlay*, wiz.overlay* and home.overlay.* keys (2026-11-20/21) were written by Claude in every table, Bulgarian included: review them like the rest",
     "germanFormal": "0.2.4: German uses the formal Sie throughout (rewritten by the assistant, not reviewed by a native speaker)"
