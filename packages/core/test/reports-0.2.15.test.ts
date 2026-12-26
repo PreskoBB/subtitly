@@ -80,6 +80,11 @@ describe("languages that were taken for another one (issue 17)", () => {
     });
   }
 
+  it("Persian and Arabic are told apart whichever ye and kaf the file was typed with (#21)", () => {
+    expect(guess((TEXT.fa as string).replace(/ی/g, "ي").replace(/ک/g, "ك"))?.lang).toBe("fa");
+    expect(guess((TEXT.ar as string).replace(/ي/g, "ی").replace(/ك/g, "ک"))?.lang).toBe("ar");
+  });
+
   it("Serbian in Latin letters is Serbian to whoever asked for it", () => {
     expect(languageAgrees("sr", guess("Ne znam o čemu pričaš. Trebalo je da krenemo jutros, ali ti nisi hteo da me slušaš. Šta hoćeš od mene sada? To nije ono što su rekli, i ti to vrlo dobro znaš."))).toBe(true);
   });
