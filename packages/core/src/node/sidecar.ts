@@ -48,16 +48,24 @@ function languageFromEnd(stem: string): { lang?: string; forced: boolean; sdh: b
   const region = /(?<![\p{L}\p{N}])([a-z]{2,3})[-_][a-z]{2}(?=(?:[._\-\s()[\]]+(?:forced|sdh|hi|cc))*[)\]]*$)/iu.exec(stem);
   const cut = region && normalizeLangCode(region[1]) ? stem.slice(0, region.index) + region[1] + stem.slice(region.index + region[0].length) : stem;
   const tokens = nameTokens(cut);
-  let forced = false;
-  let sdh = false;
-  let i = tokens.length - 1;
-  for (; i >= 0 && isFlag(tokens[i] as string); i--) {
-    if (/^forced$/i.test(tokens[i] as string)) forced = true;
-    else sdh = true;
-  }
-  let lang: string | undefined;
-  for (; i >= 0 && !lang; i--) lang = normalizeLangCode((tokens[i] as string).toLowerCase());
-  return { lang, forced, sdh };
+  // "HI" is a mark, never Hindi
+  const at = tokens.findLastIndex((tok) => !isFlag(tok) && normalizeLangCode(tok) !== undefined);
+  // the marks stand behind the language ("en.forced", "English.HI.C.orig") or right before it ("2_forced_eng");
+  // further in front they are words of a title ("Hi Honey")
+  let from = at < 0 ? tokens.length : at;
+  while (from > 0 && isFlag(tokens[from - 1] as string)) from--;
+  const marks = tokens.slice(from).filter(isFlag).map((tok) => tok.toLowerCase());
+  return { lang: normalizeLangCode(tokens[at]), forced: marks.includes("forced"), sdh: marks.some((tok) => tok !== "forced") };
+}
+
+/** A name without the film's title, so that a word of the title ("No", "It") is not read as the language. */
+function withoutTitle(stem: string, title: string): string {
+  const parts = stem.split(/([._\-\s()[\]]+)/); // word, separator, word, ...
+  const words = nameTokens(title.toLowerCase());
+  const at = parts.findIndex((_, i) => i % 2 === 0 && words.every((w, j) => parts[i + 2 * j]?.toLowerCase() === w));
+  // a title of one word counts only at the start: for the film "It", "2_it.srt" is still Italian
+  if (at < 0 || (at > 0 && words.length === 1)) return stem;
+  return [...parts.slice(0, at), ...parts.slice(at + 2 * words.length)].join("");
 }
 
 /** Do the two names say which episode they are, and is it the same one? Undefined when one of them does not say. */
@@ -78,8 +86,8 @@ async function safeReaddir(dir: string): Promise<string[]> {
 /**
  * Subtitle files next to a media file: `name.srt`, `name.en.srt`,
  * `name.bg.forced.srt`, and files inside Subs/ or Subtitles/ folders
- * (never another episode's). Name matches come first, then the other folder
- * files; `lang` is read from the name.
+ * (never another episode's). Files next to the media come first, then the name
+ * matches in the folders, then the rest; `lang` is read from the name.
  */
 export async function findSidecarSubtitles(mediaPath: string): Promise<SidecarSubtitle[]> {
   const dir = dirname(mediaPath);
@@ -114,6 +122,7 @@ export async function findSidecarSubtitles(mediaPath: string): Promise<SidecarSu
     folders.push(join(dir, d));
     folders.push(join(dir, d, base));
   }
+  const beside = new Set(out);
   const seen = new Set(out.map((s) => s.path.toLowerCase()));
   for (const folder of folders) {
     for (const name of await safeReaddir(folder)) {
@@ -127,11 +136,11 @@ export async function findSidecarSubtitles(mediaPath: string): Promise<SidecarSu
       // a whole season keeps its subtitles in one folder: another episode's are never this video's
       const episode = ours ? true : sameEpisode(media, parseReleaseName(name));
       if (episode === false) continue;
-      const { lang, forced, sdh } = ours ? languageFromName(stem.slice(base.length)) : languageFromEnd(stem);
+      const { lang, forced, sdh } = ours ? languageFromName(stem.slice(base.length)) : languageFromEnd(withoutTitle(stem, media.title));
       out.push({ path: full, lang, ext, forced, sdh, nameMatch: episode === true });
     }
   }
-  return out.sort((a, b) => Number(b.nameMatch) - Number(a.nameMatch) || Number(a.forced) - Number(b.forced) || Number(a.sdh) - Number(b.sdh) || a.path.localeCompare(b.path));
+  return out.sort((a, b) => Number(beside.has(b)) - Number(beside.has(a)) || Number(b.nameMatch) - Number(a.nameMatch) || Number(a.forced) - Number(b.forced) || Number(a.sdh) - Number(b.sdh) || a.path.localeCompare(b.path));
 }
 
 /** Pick the best sidecar for a language: exact language, not forced, plain before SDH. */

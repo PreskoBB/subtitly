@@ -38,6 +38,18 @@ describe("whose subtitles are in the folder (issue 9)", () => {
     expect(await found("Show.S01E02.mkv", ["Subs/Show.S01E01E02.en.srt"])).toEqual(["Show.S01E01E02.en.srt > en"]);
     expect(await found("Show.S01E03.mkv", ["Subs/Show.S01E01E02.en.srt"])).toEqual([]);
   });
+  it.each(["Show.S01E01-E02.en.srt", "Show.S01E01-02.en.srt", "Show.S01E01-S01E02.en.srt", "show 1x01-02 en.srt"])("so does %s", async (sub) => {
+    expect(await found("Show.S01E01.1080p.mkv", [`Subs/${sub}`])).toEqual([`${sub} > en`]);
+    expect(await found("Show.S01E02.1080p.mkv", [`Subs/${sub}`])).toEqual([`${sub} > en`]);
+    expect(await found("Show.S01E03.1080p.mkv", [`Subs/${sub}`])).toEqual([]);
+  });
+  it("a second file of one episode is not a file of two", async () => {
+    expect(await found("Show.S01E05.1080p.mkv", ["Subs/Show.S01E05-2.en.srt"])).toEqual(["Show.S01E05-2.en.srt > en"]);
+  });
+  it("the file next to the video comes before the ones in a folder, whatever the film is called", async () => {
+    // "Zodiac" sorts after "Subs"; the languages only tell the two apart
+    expect(await found("Zodiac.2007.mkv", ["Subs/Zodiac.2007.en.srt", "Zodiac.2007.en-GB.srt"])).toEqual(["Zodiac.2007.en-GB.srt > en", "Zodiac.2007.en.srt > en"]);
+  });
   it("a longer title that begins the same is another film", async () => {
     expect(await found("Alien.mkv", ["Alien 3.en.srt", "Alien Resurrection.srt", "Alien.en.srt"])).toEqual(["Alien.en.srt > en"]);
     expect(await found("Alien.mkv", ["Alien.3.mkv", "Alien.3.en.srt"])).toEqual([]);
@@ -62,6 +74,21 @@ describe("the language of a subtitle file in a folder (issue 11)", () => {
   });
   it("forced and hearing-impaired marks after the language are kept, and are not words of a title", async () => {
     expect(await found("Film.mkv", ["Subs/3_English.forced.srt", "Subs/Hi.Honey.en.sdh.srt", "Subs/Hi.Honey.en.srt"])).toEqual(["Hi.Honey.en.srt > en", "Hi.Honey.en.sdh.srt > en sdh", "3_English.forced.srt > en forced"]);
+  });
+  it("the marks may also stand before the language, or have the site's name behind them", async () => {
+    expect(await found("Film.mkv", ["Subs/2_forced_eng.srt", "Subs/3_eng.srt"])).toEqual(["3_eng.srt > en", "2_forced_eng.srt > en forced"]);
+    // HI is "hearing impaired" here, not Hindi
+    const addic7ed = "Show - 01x02 - Title.LOL.English.HI.C.orig.Addic7ed.com.srt";
+    expect(await found("Show.S01E02.1080p.mkv", [`Subs/${addic7ed}`])).toEqual([`${addic7ed} > en sdh`]);
+  });
+  it.each([
+    ["No.Time.to.Die.2021.1080p.mkv", "No Time to Die (2021).srt", "?"],
+    ["No.Time.to.Die.2021.1080p.mkv", "English - No Time to Die (2021).srt", "en"],
+    ["It.2017.1080p.mkv", "It (2017).srt", "?"],
+    ["It.2017.1080p.mkv", "It_en.srt", "en"],
+    ["It.2017.1080p.mkv", "2_it.srt", "it"],
+  ])("%s: the title in %s is not a language, so it is %s", async (video, sub, lang) => {
+    expect(await found(video, [`Subs/${sub}`])).toEqual([`${sub} > ${lang}`]);
   });
 });
 
