@@ -144,7 +144,7 @@ export function parseReleaseName(input: string): ParsedName {
   }
   if (!group) {
     const gm = /^(.*?)[\s._]*-\s*([A-Za-z0-9]{2,16})$/.exec(t);
-    if (gm && hasTech(gm[1]!) && !/^(19|20)\d{2}$/.test(gm[2]!) && !/^\d+$/.test(gm[2]!)) {
+    if (gm && hasTech(gm[1]!) && !/^(19|20)\d{2}$/.test(gm[2]!) && !/^(?:(?:s\d{1,2})?e|\d{1,2}x)?\d+$/i.test(gm[2]!)) {
       group = gm[2]!;
       t = gm[1]!;
     }
@@ -170,19 +170,21 @@ export function parseReleaseName(input: string): ParsedName {
 
   const SE_PATTERNS: Array<[RegExp, (m: RegExpExecArray) => void]> = [
     [
-      rx(`${L}[sс](\\d{1,2})[ ]?[eе](\\d{1,3})((?:[ -]?[eе]\\d{1,3})*)`),
+      // two episodes: "S01E01E02", "S01E01-E02", "S01E01-S01E02", "S01E01-02"
+      rx(`${L}[sс](\\d{1,2})[ ]?[eе](\\d{1,3})((?:[ -]?(?:[sс]\\d{1,2})?[eе]\\d{1,3}|-\\d{1,3}${R})*)`),
       (m) => {
         season = Number(m[1]);
         episode = Number(m[2]);
-        const more = [...(m[3] ?? "").matchAll(/[eе](\d{1,3})/giu)].map((x) => Number(x[1]));
-        if (more.length) episodeEnd = more[more.length - 1];
+        const last = Number(/\d+$/.exec(m[3] ?? "")?.[0]);
+        if (last > episode) episodeEnd = last; // "S01E05-2" is a second file of episode 5
       },
     ],
     [
-      rx(`${L}(\\d{1,2})x(\\d{2,3})${R}`),
+      rx(`${L}(\\d{1,2})x(\\d{2,3})(?:-(?:\\d{1,2}x)?(\\d{2,3}))?${R}`),
       (m) => {
         season = Number(m[1]);
         episode = Number(m[2]);
+        if (Number(m[3]) > episode) episodeEnd = Number(m[3]);
       },
     ],
     [

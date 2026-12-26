@@ -16,6 +16,10 @@ describe("parseReleaseName", () => {
     ["Blade.Runner.2049.2017.2160p.WEB-DL.mkv", { title: "Blade Runner 2049", year: 2017 }],
     ["Dune (2021) [1080p] [BluRay] [5.1] [YTS.MX].mp4", { title: "Dune", year: 2021, group: "YTS.MX" }],
     ["Friends.S10E17.E18.The.Last.One.720p.mkv", { title: "Friends", season: 10, episode: 17, episodeEnd: 18, episodeTitle: "The Last One" }],
+    ["Show.S01E01-E02.720p.HDTV.x264-GRP.mkv", { title: "Show", season: 1, episode: 1, episodeEnd: 2, group: "GRP" }],
+    ["Show.S01E01-S01E02.mkv", { title: "Show", season: 1, episode: 1, episodeEnd: 2 }],
+    ["Show.S01E01-02.en.srt", { title: "Show", season: 1, episode: 1, episodeEnd: 2, langTags: ["en"] }],
+    ["Show 1x01-02 HDTV.avi", { title: "Show", season: 1, episode: 1, episodeEnd: 2 }],
     ["the_office_us_s03e12_720p_bluray.mkv", { title: "the office us", season: 3, episode: 12, source: "BluRay" }],
     ["Stranger Things Season 4 Episode 9.mkv", { title: "Stranger Things", season: 4, episode: 9 }],
     ["Chernobyl.2019.S01E03.Open.Wide.O.Earth.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb.mkv", { title: "Chernobyl", year: 2019, season: 1, episode: 3, service: "AMZN", group: "NTb", codec: "x264", episodeTitle: "Open Wide O Earth" }],
@@ -40,6 +44,14 @@ describe("parseReleaseName", () => {
       expect(parseReleaseName(name)).toMatchObject(expected);
     });
   }
+
+  it("a number behind the episode is a second episode only when it can be one", () => {
+    expect(parseReleaseName("Show.S01E01-E02.mkv").group).toBeUndefined();
+    for (const name of ["Show.S01E05-2.en.srt", "Show.S01E05-720p.WEB.mkv", "Show.1x05-720p.WEB.mkv", "Show.S01E05-1080p.WEB.mkv", "Show.S01E05-LOL.mkv"]) {
+      expect(parseReleaseName(name)).toMatchObject({ season: 1, episode: 5 });
+      expect(parseReleaseName(name).episodeEnd).toBeUndefined();
+    }
+  });
 
   it("flags names that carry no information as unreliable", () => {
     expect(parseReleaseName("video123.mp4").reliable).toBe(false);
