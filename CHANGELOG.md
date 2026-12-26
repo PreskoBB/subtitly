@@ -3,6 +3,18 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.16
+
+Old files with two languages are read correctly again.
+
+Two mistakes that came with 0.2.15, both reported by SmallyBoii within an hour.
+
+- **Bulgarian or Russian and English in one old file** came out as gibberish, because the English words were counted for
+  the Western encoding. Only lines with letters outside English count now. That also reads Greek, Polish, Czech, Turkish
+  and the other languages next to English, which no version did, and Icelandic (issue 25).
+- **The advert clean-up** deleted sentences such as "It was created by Walt Disney." near the start and the end of a
+  film. A credit has to begin its line now. Betting adverts such as "Play now at 1xbet.com" are removed again (issue 26).
+
 ## 0.2.15
 
 No more lines missing from the subtitles, and old files in more languages are read correctly.
