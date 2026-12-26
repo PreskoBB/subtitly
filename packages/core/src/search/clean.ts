@@ -43,14 +43,18 @@ function addressesIn(line: string): string[] {
 
 /** Words around an address that make it an advertisement and not somebody talking about a web page. */
 const ABOUT_SUBTITLES = /subtitl|\bsubs?\b|субтитр|(?<!\p{L})превод|untertitel|sous-titres|sottotitoli|legendas|napisy|altyaz/iu;
-const AD_START = /^[^\p{L}\p{N}]*(?:visit|download(?:ed)?|stream|join\s+us|watch\s+(?:any|free|movies?|films?|series|online|more|full|hd|latest|new|now)|свалено|свали(?:те)?|изтегл|тегли|гледай(?:те)?|посетете|посети)(?![\p{L}\p{N}])/iu;
+const AD_START = /^[^\p{L}\p{N}]*(?:visit|download(?:ed)?|stream|join\s+us|sign\s+up|register\s+(?:now|at|on)|(?:play|bet)\s+(?:now|online|at|on)|watch\s+(?:any|free|movies?|films?|series|online|more|full|hd|latest|new|now)|свалено|свали(?:те)?|изтегл|тегли|гледай(?:те)?|посетете|посети)(?![\p{L}\p{N}])/iu;
 const AD_WORDS = /\b(?:movies?|films?|series|online|streaming|torrents?|downloads?|sponsored|casino|betting|bonus|telegram|official|web\s?site|e-?mail|contact|enjoy|presented|ripped|encoded|synced|more\s+(?:at|info))\b|филми|сериали|онлайн|безплатно|реклама|сайт/gi;
+
+/** Bookmakers and casinos pay to stand in subtitles; nobody in a film spells out their address. */
+const BETTING = /\d+x?bet|(?:^|[.\/])bet\d|(?:mel|most|pari|uni)bet|casino|poker|slots/i;
 
 /**
  * Is a line with a web address in it an advertisement? "I bought it on Amazon.com last week" is not. The address alone,
  * or with a call to visit it, is. At the ends of a file, where the adverts stand, one word of theirs is enough.
  */
 function isAddressAd(line: string, addresses: readonly string[], atEdge: boolean): boolean {
+  if (addresses.some((a) => BETTING.test(a))) return true;
   let rest = line;
   for (const a of addresses) rest = rest.replace(a, " ");
   if (!/[\p{L}\p{N}]/u.test(rest)) return true;
@@ -82,18 +86,20 @@ function spellings(line: string): string[] {
 }
 
 /** Words that name the work on subtitles: "Subtitles by", "Synced and corrected by", "Субтитри:". */
-const WORK = "sub(?:title)?s?|subbed|captions?|captioned|closed\\s+captions?|transcribed|transcripts?|resync(?:ed)?|synced|synchroni[sz]ed|encoded|ripped|proofread|qc|subtítulos|subtitulos|untertitel|sous-titres|sottotitoli|legendas|ondertitels|napisy|altyazı|субтитры|субтитри(?:те)?|тайминг";
+const WORK = "subs|subtitles?|subbed|captions?|captioned|closed\\s+captions?|transcribed|transcripts?|resync(?:ed)?|synced|synchroni[sz]ed|encoded|ripped|proofread|qc|subtítulos|subtitulos|untertitel|sous-titres|sottotitoli|legendas|ondertitels|napisy|altyazı|субтитры|субтитри(?:те)?|тайминг";
 /** Words a credit shares with everyday speech ("Release Andy!", "Fixed by tomorrow"): only a name after them makes one. */
 const MAYBE_WORK =
-  "translat(?:ion|ed)|timing|sync|edited|corrected|corrections|created|revised|release|uploaded|fixed|перевод|переклад|превод|превел|преведено|синхрон(?:изация)?|редакция|създадено|подготвени?|" +
+  "sub|translat(?:ion|ed)|timing|sync|edited|corrected|corrections|created|revised|release|uploaded|fixed|перевод|переклад|превод|превел|преведено|синхрон(?:изация)?|редакция|създадено|подготвени?|" +
   "traduzione|traducción|traduccion|tradução|traducao|traduction|übersetzung|vertaling|çeviri|tłumaczenie|překlad|preklad|prijevod|prevod|traducerea?|μετάφραση|fordította";
 const BY = "by|por|von|de|di|a\\s+cura\\s+di|door|от|за";
 const NOT_IN_WORD = "(?![\\p{L}\\p{N}])";
-const CREDIT = new RegExp(`^[^\\p{L}\\p{N}]*(?:\\p{L}+\\s+)?(?:${WORK})(?:\\s*[&:]|\\s+(?:and\\s.*\\sby|${BY})${NOT_IN_WORD})`, "iu");
+/** What may stand before the work: marks, and which subtitles they are ("English subtitles by"). */
+const LEAD = `^[^\\p{L}\\p{N}]*(?:(?:${LANGUAGE_NAMES}|eng|original|additional|official|fan|full|subtitles?|български|руски|английски)\\s+)?`;
+const CREDIT = new RegExp(`${LEAD}(?:${WORK})(?:\\s*[&:]|\\s+(?:and\\s.*\\sby|${BY})${NOT_IN_WORD})`, "iu");
 /** "Edited and synced by", "Fixed & Synced by": two kinds of work in a row. */
-const CREDIT_PAIR = new RegExp(`^[^\\p{L}\\p{N}]*(?:${WORK}|${MAYBE_WORK})\\s*(?:&|,|and|и)\\s*(?:${WORK}|${MAYBE_WORK})${NOT_IN_WORD}`, "iu");
-/** The same words anywhere in the line, with what follows "by" (and "Timing: X", "Subs - X"). */
-const MAYBE_CREDIT = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${WORK}|${MAYBE_WORK})(?:(\\s+(?:${BY})(?:\\s*:)?\\s+)|\\s*[:–—-]\\s*)(.+)$`, "iu");
+const CREDIT_PAIR = new RegExp(`${LEAD}(?:${WORK}|${MAYBE_WORK})(?:\\s*(?:&|,|\\band\\b|\\s[иy]\\s)\\s*(?:and\\s+)?(?:${WORK}|${MAYBE_WORK})${NOT_IN_WORD})+\\s*(?:[:–—-]|(?:${BY})${NOT_IN_WORD}|[^\\p{L}\\p{N}.,!?]*$)`, "iu");
+/** One kind of work, and what follows "by" (or "Timing: X", "Subs - X"). */
+const MAYBE_CREDIT = new RegExp(`${LEAD}(?:${WORK}|${MAYBE_WORK})(?:(\\s+(?:${BY})(?:\\s*:)?\\s+)|\\s*[:–—-]\\s*)(.+)$`, "iu");
 /** What is done by these is no credit: "Fixed by tomorrow", "Created by accident". */
 const NOBODY = /^(?:hand|noon|now|then|today|tonight|tomorrow|midnight|morning|dawn|mistake|accident|chance|force|law|default|machine|someone|somebody|anyone|everyone|him|her|me|us|them|you|it|god|nature|man|men|women|people|monks|бога?|ръка|мен|теб|него|нея|нас|вас|тях|утре|днес)$/iu;
 

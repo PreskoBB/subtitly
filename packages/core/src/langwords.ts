@@ -35,6 +35,7 @@ export const LATIN_WORDS: Record<string, string> = {
   vi: "là và của tôi bạn anh em không có này đó cho với một những đã sẽ được người cô ông chúng ta họ gì thì mà cái đi biết",
   sq: "në dhe është një për nuk që të me nga po jam ti unë ai ajo ne ju ata çfarë si por këtë kjo kam ke mirë do se",
   lt: "ir yra tai aš tu jis ji mes jūs ne kad su iš į bet kaip kas ką ar jau tik man tau čia labai buvo nėra",
+  is: "að og ég það er ekki þú við sem hann hún þetta en til af var hvað mig þig mér þér já nei svo bara eða um hef",
   lv: "un ir es tu viņš viņa mēs jūs ne ka ar no uz bet kā kas ko vai jau tikai man tev šeit ļoti bija nav tas",
 };
 

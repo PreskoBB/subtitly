@@ -117,6 +117,16 @@ describe("the advert clean-up and dialogue (issue 18)", () => {
     "Sync: three, two, one.",
     "Превод - ужасен",
     "Synced and ready, sir.",
+    // issue 26: a sentence with the same words in it
+    "It was created by Walt Disney.",
+    "The car was fixed by Uncle Bob.",
+    "The film was edited by Thelma Schoonmaker.",
+    "The photos were uploaded by Jenny Marsh.",
+    "Bad timing - John",
+    "Edited, corrected and ready.",
+    "The sub by the dock is gone.",
+    "The subs by the dock are gone.",
+    "Sub by the dock!",
     "Тегли от цигарата и мълчи.",
     "Имам нужда от превод за утре.",
     "Перевод отличный, спасибо.",
@@ -130,6 +140,8 @@ describe("the advert clean-up and dialogue (issue 18)", () => {
     "www.example-subs.net",
     "Downloaded from www.example-subs.net",
     "Watch movies free at coolsite.to",
+    "Play now at 1xbet.com",
+    "Sign up at 1xbet.com and win big!",
     "Support us and become VIP member\nto remove all ads from www.OpenSubtitles.org",
     "Advertise your product or brand here\ncontact www.OpenSubtitles.org today",
   ])("removes the advert %j wherever it is", (line) => {
@@ -141,6 +153,9 @@ describe("the advert clean-up and dialogue (issue 18)", () => {
     "Subtitles by John",
     "Synced and corrected by bozxphd",
     "Fixed & Synced by bozxphd. Enjoy The Flick",
+    "Translated, edited and synced by GRP",
+    "English subtitles by SDI Media",
+    "Synced and corrected",
     "Ripped by mstoll",
     "Subtitle by: Someone",
     "Translated by: ana_petrova",
@@ -192,6 +207,19 @@ describe("subtitle files in old encodings (issue 13)", () => {
   ];
   it.each(FILES)("reads %s (%s) from the words alone", (_name, label, text) => {
     expect(decodeSubtitleBytes(encode(label, text))).toBe(text);
+  });
+
+  it.each([
+    ["Bulgarian and English", "windows-1251", "Не знам за какво говориш.\nI don't know what you are talking about."],
+    ["Russian with mostly English", "windows-1251", "I don't know what you are talking about.\nWhat do you want from me now?\nЧто ты хочешь?\nThat is not what they said, and you know it."],
+    ["Bulgarian and English in one line", "windows-1251", "Не знам - I don't know what you want from me and you know that"],
+    ["Greek and English", "windows-1253", "Δεν ξέρω για τι μιλάς.\nI don't know what you are talking about."],
+    ["Polish and English", "windows-1250", "Nie wiem, o czym mówisz, żeby zdążyć.\nI don't know what you are talking about and what they want."],
+    ["Turkish and English", "windows-1254", "Bu değil ve sen bunu çok iyi biliyorsun.\nThat is not what they said, and you know it very well."],
+    ["Icelandic", "windows-1252", "Þú hefðir getað hringt í mig.\nÉg veit það ekki, en við förum að þessu."],
+  ])("%s in one file (issue 25)", (_name, label, text) => {
+    const film = Array.from({ length: 10 }, (_, i) => `${i + 1}\n00:00:${10 + i},000 --> 00:00:${10 + i},900\n${text}\n`).join("\n");
+    expect(decodeSubtitleBytes(encode(label, film))).toBe(film);
   });
 
   it("a line without one known word is read by the language or the encoding the source names", () => {

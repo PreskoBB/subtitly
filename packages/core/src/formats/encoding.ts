@@ -27,7 +27,7 @@ function looksCyrillic(bytes: Uint8Array): boolean {
 
 /** The old Windows encodings and the languages saved in them, the most common ones first. */
 const PAGES: Array<[label: string, langs: string[]]> = [
-  ["windows-1252", ["en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "no", "fi", "id", "sq", "et"]],
+  ["windows-1252", ["en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "no", "fi", "id", "sq", "et", "is"]],
   ["windows-1251", ["bg", "ru", "uk", "sr", "mk"]],
   ["windows-1250", ["pl", "cs", "sk", "hu", "ro", "hr", "sl"]],
   ["windows-1253", ["el"]],
@@ -52,6 +52,28 @@ function readsAs(text: string, langs: readonly string[]): number {
     best = Math.max(best, hits / Math.max(1, words.length));
   }
   return best;
+}
+
+/** Encodings with an alphabet of their own: their words cannot come out of another language's bytes. */
+const OWN_ALPHABET = new Set(["windows-1251", "windows-1253", "windows-1255", "windows-1256"]);
+
+/**
+ * The lines that say something about the encoding: those with a letter outside ASCII. English lines (a file with two
+ * languages has as many of them) read the same in every encoding, and only count for the one English belongs to.
+ */
+function tellingLines(bytes: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  let from = 0;
+  let telling = false;
+  for (let i = 0; i <= bytes.length && out.length < SAMPLE_BYTES; i++) {
+    const b = bytes[i];
+    if (b === undefined || b === 0x0a || b === 0x0d) {
+      if (telling) out.push(...bytes.subarray(from, Math.min(i, from + 1000)), 0x0a);
+      from = i + 1;
+      telling = false;
+    } else if (b >= 0x80) telling = true;
+  }
+  return new Uint8Array(out);
 }
 
 /** What is known about a file besides its bytes. Both may be wrong: they only decide when the words do not. */
@@ -92,14 +114,20 @@ export function decodeSubtitleBytes(bytes: Uint8Array, hints: EncodingHints = {}
   let best = LEAST_WORDS;
   // the likely ones first: a tie (German reads the same in two of them) stays with them
   const order = [label, byLetters, ...PAGES.map(([l]) => l)];
-  const sample = bytes.subarray(0, SAMPLE_BYTES);
-  for (const l of new Set(order)) {
-    const langs = PAGES.find(([p]) => p === l)?.[1];
-    const score = langs ? readsAs(decodeAs(l, sample) ?? "", langs) : 0;
-    if (score > best) {
-      best = score;
-      label = l;
+  const sample = tellingLines(bytes);
+  const pick = (labels: readonly string[]): void => {
+    for (const l of new Set(labels)) {
+      const langs = PAGES.find(([p]) => p === l)?.[1];
+      const score = langs ? readsAs(decodeAs(l, sample) ?? "", langs) : 0;
+      if (score > best) {
+        best = score;
+        label = l;
+      }
     }
-  }
+  };
+  // letters that stand together like those of another alphabet: those encodings first, or the English in the same line
+  // ("Не знам - I don't know what...") would speak for the Western one
+  if (byLetters === "windows-1251") pick(order.filter((l) => OWN_ALPHABET.has(l)));
+  if (best === LEAST_WORDS) pick(order);
   return decodeAs(label, bytes) ?? new TextDecoder("utf-8").decode(bytes);
 }
