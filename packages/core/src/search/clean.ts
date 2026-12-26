@@ -148,6 +148,11 @@ const STOP: Record<string, string> = {
   no: "og det at i en er som på av for med ikke jeg du han hun vi den har et men så hva",
   fi: "ja on ei että se hän minä sinä me te he mutta kun niin kuin tai oli olen ole mitä",
   id: "yang dan di itu ini dengan untuk tidak dari dia saya kamu kita ada apa akan ke juga",
+  vi: "tôi không có là bạn đã ấy một anh của đó đi người ta làm cô này được sẽ đang gì nói với trong biết muốn và",
+  et: "on ma ei sa ta kas see et kui oma oli ja me olen mu mul minu ole mulle pole väga mida ära mis kõik miks kes siin tema",
+  lt: "aš yra jis ar tu kad ji tai man mano į ir ką su mes buvo labai kaip iš tau tavo esu ne kas čia kur už bet tik apie taip",
+  lv: "ir es man tas ka vai to viņš tu un bija ar par kā esmu nav no ko viņa tā uz kas mēs ļoti tev lai jūs tik bet daudz",
+  sq: "të e nuk në është i një do më me për unë që po shumë jam se kam ajo ka mund ju dhe ai ti ishte mirë nga duhet si kjo pse",
   bg: "да не се че на съм ще това какво той тя аз ти мога има няма беше си ми го ги ни ви със от за но като вече",
   ru: "что это как он она мы вы ты меня тебя нет его её был была было просто уже все не на в и я с то но",
   uk: "що це як він вона ми ви ти мене тебе ні його але був була було тільки вже все не на в і я з то",
@@ -191,10 +196,25 @@ const MARKERS: Array<[RegExp, Record<string, number>]> = [
   [/[őű]/g, { hu: 2 }],
   [/[ığş]/g, { tr: 2 }],
   [/ø/g, { da: 1, no: 1 }],
-  [/[äö]/g, { sv: 0.5, fi: 1, de: 0.5 }],
+  [/[äö]/g, { sv: 0.5, fi: 1, de: 0.5, et: 0.5 }],
+  [/[ơưạ-ỹ]/g, { vi: 1 }],
+  [/[ėįų]/g, { lt: 2 }],
+  [/[āēīģķļņ]/g, { lv: 2 }],
+  [/ë/g, { sq: 1 }],
 ];
 
 const CYRILLIC = new Set(["bg", "ru", "uk", "sr", "mk"]);
+
+/**
+ * Languages in Arabic script, by the letters that Arabic itself does not have, as a share of all letters. Urdu and Kurdish
+ * come first: they use the Persian letters too. The Persian forms of ye and kaf say nothing: older Persian files have the
+ * Arabic ones (ي ك), and Arabic typed on a Persian keyboard has the Persian ones.
+ */
+const ARABIC_SCRIPT: Array<[RegExp, number, string]> = [
+  [/[ٹڈڑںے]/g, 0.02, "ur"],
+  [/[ڕڵۆێ]/g, 0.01, "ku"],
+  [/[پچژگ]/g, 0.005, "fa"],
+];
 
 /**
  * Does the language measured from the text agree with the one the source claimed? A different language is rejected.
@@ -208,7 +228,7 @@ export function languageAgrees(label: string | undefined, detected: LangGuess | 
 
 /** Guess the language of subtitle text. Undefined when there is too little text to say. */
 export function detectLanguage(text: string): LangGuess | undefined {
-  const sample = text.slice(0, 60000).toLowerCase();
+  const sample = text.slice(0, 60000).normalize("NFC").toLowerCase();
   const letters = [...sample.matchAll(/\p{L}/gu)].length;
   if (letters < 120) return undefined;
   const count = (re: RegExp): number => (sample.match(re) ?? []).length;
@@ -225,6 +245,7 @@ export function detectLanguage(text: string): LangGuess | undefined {
       const c = count(re);
       if (c > best[1]) best = [code, c];
     }
+    if (best[0] === "ar") best[0] = ARABIC_SCRIPT.find(([re, share]) => count(re) / total > share)?.[2] ?? "ar";
     if (best[1] / total > 0.3) return { lang: best[0], confidence: Math.min(1, best[1] / total), scores: { [best[0]]: best[1] / total } };
     return undefined;
   }

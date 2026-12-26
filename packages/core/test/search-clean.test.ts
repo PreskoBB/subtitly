@@ -61,12 +61,20 @@ describe("detectLanguage", () => {
     tr: "Ne hakkında konuştuğunu bilmiyorum. Bu sabah gitmemiz gerekiyordu ama beni dinlemek istemedin. Şimdi benden ne istiyorsun? Onların söylediği bu değil ve sen bunu çok iyi biliyorsun.",
     el: "Δεν ξέρω για τι μιλάς. Έπρεπε να φύγουμε σήμερα το πρωί, αλλά εσύ δεν ήθελες να με ακούσεις. Τι θέλεις από μένα τώρα; Δεν είναι αυτό που είπαν, και το ξέρεις πολύ καλά.",
     ar: "لا أعرف عما تتحدث. كان يجب أن نغادر هذا الصباح، لكنك لم ترد أن تستمع إلي. ماذا تريد مني الآن؟ هذا ليس ما قالوه، وأنت تعرف ذلك جيدا.",
+    fa: "نمی‌دانم درباره چه چیزی حرف می‌زنی. باید امروز صبح می‌رفتیم، ولی تو نخواستی به من گوش کنی. حالا از من چه می‌خواهی؟ این چیزی نیست که آنها گفتند، و تو این را خوب می‌دانی.",
+    ur: "مجھے نہیں معلوم تم کس بارے میں بات کر رہے ہو۔ ہمیں آج صبح جانا چاہیے تھا، لیکن تم نے میری بات نہیں سنی۔ اب تم مجھ سے کیا چاہتے ہو؟ انہوں نے یہ نہیں کہا تھا، اور تم یہ اچھی طرح جانتے ہو۔",
+    vi: "Tôi không biết bạn đang nói về cái gì. Đáng lẽ sáng nay chúng ta phải đi, nhưng bạn không muốn nghe tôi. Bây giờ bạn muốn gì ở tôi? Đó không phải là điều họ đã nói, và bạn biết rõ điều đó.",
+    et: "Ma ei tea, millest sa räägid. Me oleksime pidanud täna hommikul minema, aga sa ei tahtnud mind kuulata. Mida sa nüüd minult tahad? See ei ole see, mida nad ütlesid, ja sa tead seda väga hästi.",
   };
   for (const [lang, text] of Object.entries(sample)) {
     it(`recognises ${lang}`, () => {
       expect(detectLanguage(`${text} ${text}`)?.lang).toBe(lang);
     });
   }
+  it("tells Persian from Arabic by the letters Arabic does not have, whichever ye and kaf the file was typed with", () => {
+    expect(detectLanguage(sample.fa!.repeat(2).replace(/ی/g, "ي").replace(/ک/g, "ك"))?.lang).toBe("fa");
+    expect(detectLanguage(sample.ar!.repeat(2).replace(/ي/g, "ی").replace(/ك/g, "ک"))?.lang).toBe("ar");
+  });
   it("says nothing about a very short text", () => {
     expect(detectLanguage("Hello there")).toBeUndefined();
   });
