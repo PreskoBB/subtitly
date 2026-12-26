@@ -265,7 +265,7 @@ const MARKERS: Array<[RegExp, Record<string, number>]> = [
 const CYRILLIC = new Set(Object.keys(CYRILLIC_WORDS));
 
 /** Every language detectLanguage can name. */
-const DETECTED = new Set([...Object.keys(LATIN_WORDS), ...CYRILLIC, "el", "ar", "fa", "ur", "he", "ko", "th", "hi", "ja", "zh"]);
+const DETECTED = new Set([...Object.keys(LATIN_WORDS), ...CYRILLIC, "el", "ar", "fa", "ur", "ku", "he", "ko", "th", "hi", "ja", "zh"]);
 
 /** Labels for what the word lists cannot tell apart, and what a person who asked for one can read in the other. */
 const SAME_TO_READ: string[][] = [
@@ -290,11 +290,19 @@ export function languageAgrees(label: string | undefined, detected: LangGuess | 
   return behind < (CYRILLIC.has(detected.lang) && CYRILLIC.has(label) ? 0.1 : 0.25);
 }
 
-/** Arabic, Persian or Urdu? By the letters only one of them has: Arabic has no پ چ ژ گ, and only Urdu has ٹ ڈ ڑ ں ے. */
+/**
+ * Languages in Arabic script, by the letters that Arabic itself does not have, as a share of all letters. Urdu and Kurdish
+ * come first: they use the Persian letters too. The Persian forms of ye and kaf say nothing: older Persian files have the
+ * Arabic ones, and Arabic typed on a Persian keyboard has the Persian ones. (Found and measured by alirexha, #21.)
+ */
+const ARABIC_SCRIPT: Array<[RegExp, number, string]> = [
+  [/[ٹڈڑںے]/g, 0.02, "ur"],
+  [/[ڕڵۆێ]/g, 0.01, "ku"],
+  [/[پچژگ]/g, 0.005, "fa"],
+];
+
 function arabicScriptLanguage(sample: string, letters: number): string {
-  const share = (re: RegExp): number => (sample.match(re) ?? []).length / Math.max(1, letters);
-  if (share(/[ٹڈڑںےہ]/g) > 0.02) return "ur";
-  return share(/[پچژگ]/g) > 0.004 || share(/[یک]/g) > 0.03 ? "fa" : "ar";
+  return ARABIC_SCRIPT.find(([re, share]) => (sample.match(re) ?? []).length / Math.max(1, letters) > share)?.[2] ?? "ar";
 }
 
 /** Guess the language of subtitle text. Undefined when there is too little text to say. */

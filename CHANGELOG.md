@@ -3,6 +3,16 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.17
+
+The right file from a Subs folder more often, with code from two people who use Subtitly.
+
+- **Subs folders,** by SmallyBoii (pull request 23). A file next to the video comes before the ones in a folder. A file for
+  two episodes ("S01E01-E02") is used for both. "HI" in a name means for the hard of hearing and not Hindi, "forced" is
+  seen wherever it stands, and a word of the film's title is no longer read as a language.
+- **Persian, Arabic, Urdu and Kurdish** are told apart by the letters Arabic does not have, so older Persian files and
+  Arabic typed on a Persian keyboard are recognised too. The idea and the measurements are from alirexha (pull request 21).
+
 ## 0.2.16
 
 Old files with two languages are read correctly again.

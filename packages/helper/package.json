@@ -1,6 +1,6 @@
 {
   "name": "@subtitly/helper",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "Subtitly desktop helper: local server, window UI, job engine, VLC bridge, TV casting.",
   "type": "module",
   "license": "MIT",
