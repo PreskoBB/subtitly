@@ -39,6 +39,8 @@ async function freePort(): Promise<number> {
   });
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The free ways start yt-dlp first (issue 5): seconds on a fast PC, more than ten on a busy one or a GitHub runner. */
+const FREE_WAYS_MS = 40_000;
 
 describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmpeg))("the sound of a page a browser plays (hidden app, real page window)", () => {
   let dir: string;
@@ -78,7 +80,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     await play(address, o);
     expect(await until(async () => (await debug()).following?.phase === "asking", 8000)).toBe(true);
     await ov("o.onCardCommand('accept')");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
   }
   /** From "video starts" to the end of the paid job: the phase it ends in, and what was paid for. */
   async function fromTheSound(page: string, o: { endMs?: number } = {}): Promise<{ phase: string; failure: string; cues: number; asr: number; text: string }> {
@@ -378,7 +380,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     // no price can be shown yet, so the card offers one free look at the page
     await play(site.page("live"), { endMs: 0 });
     await ov("o.control.offerNow()");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
     expect((await status()).sound).toEqual({ state: "measure" });
     expect(await cardText()).toContain("From the sound · see the price");
     expect(await cardText()).toContain("This player doesn't say how long the video is. Subtitly looks at the page to find out; that costs nothing.");
@@ -395,7 +397,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     const before = (await paid()).asr;
     await play(`${site.page("hls-iframe")}?from=nolength`, { endMs: 0 });
     await ov("o.control.offerNow()");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
     expect((await status()).sound).toEqual({ state: "measure" });
     await ov("o.onCardCommand('measure')");
     // while the page is read the card says it is looking; then the usual offer with a price from the stream's own length
@@ -415,7 +417,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     await ov(`o.setAddress(${JSON.stringify(`${site.page("hls-iframe")}?from=guess`)}, true)`);
     expect(await until(async () => (await debug()).following?.phase === "asking", 8000)).toBe(true);
     await ov("o.onCardCommand('accept')");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
     // the card names the site before the click: nobody has to guess whose page would be opened
     const host = new URL(site.page("hls-iframe")).hostname;
     expect((await status()).sound).toMatchObject({ state: "ready", site: host });
@@ -445,7 +447,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     await ov(`o.setAddress(${JSON.stringify(`${site.page("hls-iframe")}?from=guess2`)}, true)`);
     expect(await until(async () => (await debug()).following?.phase === "asking", 8000)).toBe(true);
     await ov("o.onCardCommand('accept')");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
     await ov("o.onCardCommand('sound')");
     expect(await until(async () => (await debug()).following?.phase === "failed", READ_LIMIT_MS * 2 + 40_000, 250)).toBe(true);
     expect((await debug()).following?.failure).toBe("pageOtherVideo");
@@ -458,7 +460,7 @@ describe.runIf(process.platform === "win32" && !notLaunchable && existsSync(ffmp
     await play(undefined, { endMs: 0 });
     await ov(`o.setAddress(${JSON.stringify(`${site.page("hls-iframe")}?from=guess3`)}, true)`);
     await ov("o.control.offerNow()");
-    expect(await until(async () => (await debug()).following?.phase === "none", 10_000)).toBe(true);
+    expect(await until(async () => (await debug()).following?.phase === "none", FREE_WAYS_MS)).toBe(true);
     expect((await status()).sound).toEqual({ state: "no", why: "noAddress" });
   });
 

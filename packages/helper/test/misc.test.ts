@@ -332,6 +332,15 @@ describe("a test run never lands on the port or the data of the app a person run
     expect(TEST_DEFAULT_PORT).not.toBe(DEFAULT_PORT);
   });
 
+  it("only on a throwaway machine does a test use the ordinary folder; the port stays a test's own", async () => {
+    const { TEST_DEFAULT_PORT, resolveDirs, resolvePort } = await import("../src/paths.js");
+    const appData = "C:\\Users\\someone\\AppData\\Roaming";
+    const env = { SUBTITLY_TEST: "1", APPDATA: appData };
+    expect(resolveDirs({ ...env, SUBTITLY_DISPOSABLE_MACHINE: "1" }).home).toBe(resolveDirs({ APPDATA: appData }).home);
+    expect(resolvePort({ ...env, SUBTITLY_DISPOSABLE_MACHINE: "1" })).toBe(TEST_DEFAULT_PORT);
+    for (const v of ["", "0", "true"]) expect(resolveDirs({ ...env, SUBTITLY_DISPOSABLE_MACHINE: v }).home).not.toContain("Roaming");
+  });
+
   it("nothing opens on the desktop from a test: Explorer, the browser, VLC and the file picker are only noted", async () => {
     const { realDesktop, testLaunches } = await import("../src/desktop.js");
     const { openInBrowser } = await import("../src/browsers.js");

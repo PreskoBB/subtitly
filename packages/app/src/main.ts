@@ -35,7 +35,9 @@ const TEST = process.env.SUBTITLY_TEST === "1";
 // see what would have opened reads globalThis.__subtitlyOpened, or puts its own function in their place).
 if (TEST) {
   const port = Number(process.env.SUBTITLY_PORT);
-  if (!process.env.SUBTITLY_HOME || !Number.isInteger(port) || port <= 0 || port === 47123) {
+  // on a throwaway machine (the release tests on a GitHub runner) the ordinary data folder is the one under test
+  const ownFolder = !!process.env.SUBTITLY_HOME || process.env.SUBTITLY_DISPOSABLE_MACHINE === "1";
+  if (!ownFolder || !Number.isInteger(port) || port <= 0 || port === 47123) {
     console.error("NOT STARTED: a test run (SUBTITLY_TEST=1) needs its own SUBTITLY_HOME and its own SUBTITLY_PORT (never 47123, the port of the app a person runs).");
     app.exit(64);
     process.exit(64);

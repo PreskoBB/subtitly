@@ -45,7 +45,7 @@ let oldDir = join(programs, "@subtitlyapp");
 const home = join(process.env.APPDATA, "Subtitly");
 const vlcDir = join(process.env.APPDATA, "vlc");
 const scratch = join(process.env.RUNNER_TEMP ?? process.env.TEMP, "subtitly-upgrade");
-const env = (port) => ({ ...process.env, SUBTITLY_TEST: "1", SUBTITLY_PORT: String(port), SUBTITLY_NO_ONLINE_SEARCH: "1", SUBTITLY_TEST_NO_KEY: "1" });
+const env = (port) => ({ ...process.env, SUBTITLY_TEST: "1", SUBTITLY_DISPOSABLE_MACHINE: "1", SUBTITLY_PORT: String(port), SUBTITLY_NO_ONLINE_SEARCH: "1", SUBTITLY_TEST_NO_KEY: "1" });
 
 if ((await uninstallEntries()).length) throw new Error("Subtitly is already installed for this user: the upgrade test needs a machine without it");
 rmSync(home, { recursive: true, force: true });
