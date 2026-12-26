@@ -1,6 +1,6 @@
 {
   "name": "@subtitly/extension",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Subtitly browser extension for Chromium browsers (Chrome, Edge, Brave, Opera, Vivaldi; Manifest V3). dist/ is the folder to load unpacked.",
   "license": "MIT",
   "private": true,

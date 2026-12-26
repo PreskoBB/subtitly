@@ -2,6 +2,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { decodeSubtitleBytes, parseSubtitles } from "../formats/index.js";
 import { normalizeLangCode } from "../lang.js";
+import { parseReleaseName } from "../search/filename.js";
+import type { ParsedName } from "../search/types.js";
 import type { Cue } from "../types.js";
 import { convertSubtitleFile } from "./probe.js";
 
@@ -13,25 +15,56 @@ export interface SidecarSubtitle {
   forced: boolean;
   /** Hearing-impaired / SDH / CC variants. */
   sdh: boolean;
-  /** True when the file name starts with the media's base name (best match). */
+  /** True when the file is named after the media: it starts with its base name, or names the same episode (best match). */
   nameMatch: boolean;
 }
 
 const SUB_EXT = new Set([".srt", ".vtt", ".ass", ".ssa", ".sub", ".sbv", ".smi"]);
+const VIDEO_EXT = new Set([".mkv", ".mp4", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".m2ts", ".webm", ".flv", ".mpg", ".mpeg"]);
 const SUB_DIRS = ["Subs", "Sub", "Subtitles", "Subtitle", "subs", "subtitles"];
 
+const nameTokens = (rest: string): string[] => rest.split(/[._\-\s()[\]]+/).filter(Boolean);
+const isFlag = (tok: string): boolean => /^(forced|sdh|hi|cc)$/i.test(tok);
+
+/** What the part of the name after the media's own name says. */
 function languageFromName(rest: string): { lang?: string; forced: boolean; sdh: boolean } {
-  const tokens = rest.split(/[._\-\s()[\]]+/).filter(Boolean);
   let lang: string | undefined;
   let forced = false;
   let sdh = false;
-  for (const tok of tokens) {
+  for (const tok of nameTokens(rest)) {
     const low = tok.toLowerCase();
     if (low === "forced") forced = true;
-    else if (low === "sdh" || low === "hi" || low === "cc") sdh = true;
+    else if (isFlag(low)) sdh = true;
     else if (!lang) lang = normalizeLangCode(low);
   }
   return { lang, forced, sdh };
+}
+
+/**
+ * The same for a name that does not start with the media's ("2_English", "Some.Other.Release.en.sdh"): the tags stand at
+ * its end, and a word further in front belongs to a title ("No Time to Die" is not Norwegian). "pt-BR" is one tag.
+ */
+function languageFromEnd(stem: string): { lang?: string; forced: boolean; sdh: boolean } {
+  const region = /(?<![\p{L}\p{N}])([a-z]{2,3})[-_][a-z]{2}(?=(?:[._\-\s()[\]]+(?:forced|sdh|hi|cc))*[)\]]*$)/iu.exec(stem);
+  const cut = region && normalizeLangCode(region[1]) ? stem.slice(0, region.index) + region[1] + stem.slice(region.index + region[0].length) : stem;
+  const tokens = nameTokens(cut);
+  let forced = false;
+  let sdh = false;
+  let i = tokens.length - 1;
+  for (; i >= 0 && isFlag(tokens[i] as string); i--) {
+    if (/^forced$/i.test(tokens[i] as string)) forced = true;
+    else sdh = true;
+  }
+  let lang: string | undefined;
+  for (; i >= 0 && !lang; i--) lang = normalizeLangCode((tokens[i] as string).toLowerCase());
+  return { lang, forced, sdh };
+}
+
+/** Do the two names say which episode they are, and is it the same one? Undefined when one of them does not say. */
+function sameEpisode(a: ParsedName, b: ParsedName): boolean | undefined {
+  if (a.season !== undefined && b.season !== undefined && a.season !== b.season) return false;
+  if (a.episode === undefined || b.episode === undefined) return undefined;
+  return a.episode <= (b.episodeEnd ?? b.episode) && b.episode <= (a.episodeEnd ?? a.episode);
 }
 
 async function safeReaddir(dir: string): Promise<string[]> {
@@ -44,21 +77,34 @@ async function safeReaddir(dir: string): Promise<string[]> {
 
 /**
  * Subtitle files next to a media file: `name.srt`, `name.en.srt`,
- * `name.bg.forced.srt`, and files inside Subs/ or Subtitles/ folders.
- * Name matches come first, then folder files; `lang` is read from the name.
+ * `name.bg.forced.srt`, and files inside Subs/ or Subtitles/ folders
+ * (never another episode's). Name matches come first, then the other folder
+ * files; `lang` is read from the name.
  */
 export async function findSidecarSubtitles(mediaPath: string): Promise<SidecarSubtitle[]> {
   const dir = dirname(mediaPath);
   const base = basename(mediaPath, extname(mediaPath));
   const baseLow = base.toLowerCase();
   const out: SidecarSubtitle[] = [];
+  const media = parseReleaseName(basename(mediaPath));
+  const isNamedAfter = (stemLow: string, videoLow: string): boolean => stemLow === videoLow || (stemLow.startsWith(videoLow) && /[._\- ]/.test(stemLow[videoLow.length] as string));
 
-  for (const name of await safeReaddir(dir)) {
+  const names = await safeReaddir(dir);
+  // the other videos here: "Alien 3.en.srt" is named after Alien 3.mkv, not after Alien.mkv
+  const longer = names.filter((n) => VIDEO_EXT.has(extname(n).toLowerCase())).map((n) => basename(n, extname(n)).toLowerCase()).filter((n) => n !== baseLow && isNamedAfter(n, baseLow));
+  /** Named after this video, and not after another one whose name only begins the same. */
+  const isOurs = (stem: string): boolean => {
+    const low = stem.toLowerCase();
+    if (!isNamedAfter(low, baseLow) || longer.some((v) => isNamedAfter(low, v))) return false;
+    // after a space more title can follow ("Alien 3", "Alien Resurrection"): only tags may
+    return low[baseLow.length] !== " " || nameTokens(stem.slice(base.length)).every((t) => isFlag(t) || normalizeLangCode(t) !== undefined);
+  };
+
+  for (const name of names) {
     const ext = extname(name).toLowerCase();
     if (!SUB_EXT.has(ext)) continue;
     const stem = name.slice(0, name.length - ext.length);
-    const stemLow = stem.toLowerCase();
-    if (stemLow !== baseLow && !stemLow.startsWith(baseLow + ".") && !stemLow.startsWith(baseLow + "_") && !stemLow.startsWith(baseLow + "-") && !stemLow.startsWith(baseLow + " ")) continue;
+    if (!isOurs(stem)) continue;
     const { lang, forced, sdh } = languageFromName(stem.slice(base.length));
     out.push({ path: join(dir, name), lang, ext, forced, sdh, nameMatch: true });
   }
@@ -77,8 +123,12 @@ export async function findSidecarSubtitles(mediaPath: string): Promise<SidecarSu
       if (seen.has(full.toLowerCase())) continue;
       seen.add(full.toLowerCase());
       const stem = name.slice(0, name.length - ext.length);
-      const { lang, forced, sdh } = languageFromName(stem);
-      out.push({ path: full, lang, ext, forced, sdh, nameMatch: false });
+      const ours = isOurs(stem);
+      // a whole season keeps its subtitles in one folder: another episode's are never this video's
+      const episode = ours ? true : sameEpisode(media, parseReleaseName(name));
+      if (episode === false) continue;
+      const { lang, forced, sdh } = ours ? languageFromName(stem.slice(base.length)) : languageFromEnd(stem);
+      out.push({ path: full, lang, ext, forced, sdh, nameMatch: episode === true });
     }
   }
   return out.sort((a, b) => Number(b.nameMatch) - Number(a.nameMatch) || Number(a.forced) - Number(b.forced) || Number(a.sdh) - Number(b.sdh) || a.path.localeCompare(b.path));

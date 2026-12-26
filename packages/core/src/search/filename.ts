@@ -282,12 +282,11 @@ export function parseReleaseName(input: string): ParsedName {
     }
   }
 
-  const edition: string[] = [];
+  // Edition and language words. Many are ordinary title words too ("The Italian Job", "A Complete Unknown"), so whether
+  // one is a tag is decided below, once the year is known.
+  const words: Array<Span & { edition?: string; lang?: string }> = [];
   const soft: Span[] = [];
-  for (const m of n.matchAll(EDITION)) {
-    edition.push(m[1]!.replace(/[ .']/g, "").toLowerCase());
-    soft.push({ start: m.index, end: m.index + m[0].length });
-  }
+  for (const m of n.matchAll(EDITION)) words.push({ start: m.index, end: m.index + m[0].length, edition: m[1]!.replace(/[ .']/g, "").toLowerCase() });
   // Region tags such as "BG AUDIO", "ES SUB", "FR DUB": a language code followed by what it applies to.
   for (const m of n.matchAll(rx(`${L}([a-z]{2}|бг)[ ]?(?:audio|аудио|dub|subs?|суб)${R}`, "giu"))) {
     const lang = m[1]!.toLowerCase() === "бг" ? "bg" : normalizeLangCode(m[1]!);
@@ -297,10 +296,7 @@ export function parseReleaseName(input: string): ParsedName {
   }
   if (res || source || codec) {
     for (const m of n.matchAll(rx(`${L}(${Object.keys(LANG_WORDS).join("|")})${R}`, "giu"))) {
-      if (m.index > 0) {
-        langTags.push(LANG_WORDS[m[1]!.toLowerCase()]!);
-        soft.push({ start: m.index, end: m.index + m[0].length });
-      }
+      if (m.index > 0) words.push({ start: m.index, end: m.index + m[0].length, lang: LANG_WORDS[m[1]!.toLowerCase()]! });
     }
   }
 
@@ -320,6 +316,19 @@ export function parseReleaseName(input: string): ParsedName {
     const after = years.find((m) => m.index >= firstTech && m.index > 0);
     if (after) year = Number(after[1]);
     else if (airDate) year = Number(airDate.slice(0, 4));
+  }
+
+  // Tags come after the year. Before it, only a word that shouts in a name that does not is one ("Film EXTENDED 2012");
+  // the first word of a name is always the title.
+  const beforeYear = Number.isFinite(yearIdx) ? n.slice(0, yearIdx) : "";
+  const shouts = (x: string): boolean => /\p{Lu}/u.test(x) && !/\p{Ll}/u.test(x);
+  const edition: string[] = [];
+  for (const w of words) {
+    if (w.start === 0) continue;
+    if (w.start < yearIdx && beforeYear && (shouts(beforeYear) || !shouts(n.slice(w.start, w.end)))) continue;
+    if (w.edition) edition.push(w.edition);
+    if (w.lang) langTags.push(w.lang);
+    soft.push({ start: w.start, end: w.end });
   }
 
   const softStart = soft.length ? Math.min(...soft.map((x) => x.start)) : Infinity;

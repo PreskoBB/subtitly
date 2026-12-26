@@ -19,6 +19,30 @@ export interface LineBreakOptions {
 
 const MUSIC = /[♪♫♬]/;
 
+/** Marks that never begin a line (they belong to what stands before them), and brackets that never end one. */
+const NEVER_FIRST = /^(?:[\p{M}\p{Pe}\p{Pf}\s、。，．,.!?！？…‥：；:;・ー～%％"'”’々ゝゞぁぃぅぇぉっゃゅょァィゥェォッャュョ]+|<\/[^>]*>)$/u;
+const NEVER_LAST = /(?:[\p{Ps}\p{Pi}]|<[^/>][^>]*>)$/u;
+
+/**
+ * The pieces of a text in a script without spaces between words (Chinese, Japanese, Thai); a line may end after any of
+ * them. Whole words, so a Latin word or a number in the text stays in one piece and a Thai letter keeps its marks.
+ */
+function wordPieces(text: string): string[] {
+  const pieces: string[] = [];
+  const words = new Intl.Segmenter(undefined, { granularity: "word" });
+  for (const part of text.split(/(<[^>]*>)/)) {
+    if (part.startsWith("<")) pieces.push(part);
+    else for (const s of words.segment(part)) pieces.push(s.segment);
+  }
+  const out: string[] = [];
+  for (const p of pieces) {
+    const last = out[out.length - 1];
+    if (last !== undefined && (NEVER_FIRST.test(p) || NEVER_LAST.test(last))) out[out.length - 1] = last + p;
+    else if (p !== "") out.push(p);
+  }
+  return out;
+}
+
 /**
  * Break one paragraph into at most `maxLines` lines.
  *
@@ -38,7 +62,7 @@ export function breakLines(text: string, opts: LineBreakOptions = {}): string {
   if (visibleLength(flat) <= maxChars || maxLines === 1) return cleanTags(flat);
 
   const cjk = usesNoWordSpaces(flat);
-  const tokens = cjk ? Array.from(flat) : flat.split(" ");
+  const tokens = cjk ? wordPieces(flat) : flat.split(" ");
   const sep = cjk ? 0 : 1;
   const n = tokens.length;
   const len = tokens.map((t) => visibleLength(t));
@@ -107,7 +131,7 @@ export function breakLines(text: string, opts: LineBreakOptions = {}): string {
   for (let k = 0; k < lines; k++) {
     const a = cuts[k] as number;
     const b = k + 1 < lines ? (cuts[k + 1] as number) : n;
-    out.push(tokens.slice(a, b).join(cjk ? "" : " "));
+    out.push(tokens.slice(a, b).join(cjk ? "" : " ").trim());
   }
   return cleanTags(out.join("\n"));
 }
