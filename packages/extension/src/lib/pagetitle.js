@@ -10,6 +10,8 @@ const EPISODE_WORDS = "episode|episodio|épisode|episod|episodul|ep|еп|епи�
 const BOILER_PREFIX = /^(?:(?:watch|stream|streaming|download|online|гледай|гледайте|гледане|свали|смотреть|смотри|ver|voir|ansehen|guarda)|free(?=\s+(?:online|full|hd|stream(?:ing)?|movies?|download)(?:\s|$)))\s+(?:online\s+|full\s+(?=(?:movies?|films?|episodes?|series|hd)(?:\s|$)))?/i;
 const BOILER_WORDS = "online|free|full movie|full episode|full series|hd|4k|1080p|720p|480p|watch|watch online|streaming|stream|download|subtitles|subs|sub|bg sub|bg subs|с бг суб|с бг субтитри|бг суб|бг субтитри|с превод|онлайн|безплатно|филм|сериал|епизод|гледай|субтитри|tv series|tv show";
 const BOILER_SUFFIX = new RegExp(`(?:[\\s,.:;|/-]+(?:${BOILER_WORDS}))+\\s*$`, "i");
+/** Titles are read up to this length. */
+const MAX_TITLE = 300;
 /** Words of that list a title may well end with: The Watch, Born Free. */
 const TITLE_END = /^(?:watch|free|stream)$/i;
 const SEPARATORS = /\s+[-–—|•·»«:]\s+|\s*[|•»«]\s*/;
@@ -246,7 +248,8 @@ export function parseTitleText(text, siteNames = []) {
 
 /** The same with `others`: more names the film could have, the likelier first. */
 function readTitle(text, siteNames = []) {
-  const whole = clean(canonical(clean(text)));
+  // (a page can call itself anything: only the length of a real title is looked at)
+  const whole = clean(canonical(clean(String(text ?? "").slice(0, MAX_TITLE)).slice(0, MAX_TITLE)));
   if (!whole) return null;
   const segs = whole.split(SEPARATORS).map(clean).filter(Boolean);
   const sites = siteNames;
@@ -322,7 +325,7 @@ function* walk(node, depth = 0) {
 }
 
 const typeOf = (n) => [].concat(n["@type"] ?? []).map(String);
-const text = (v) => (typeof v === "string" ? clean(v) : typeof v?.name === "string" ? clean(v.name) : "");
+const text = (v) => clean((typeof v === "string" ? v : typeof v?.name === "string" ? v.name : "").slice(0, MAX_TITLE));
 const num = (v) => {
   const n = Number.parseInt(String(v ?? ""), 10);
   return Number.isFinite(n) && n >= 0 ? n : undefined;
@@ -385,6 +388,16 @@ const FILM_WORD = "movie|movies|film|films";
 const STRONG_TV = new RegExp(`/(?:${SHOW_WORD})/([^/]+)/(?:season[-_ /]?|s)?(\\d{1,2})/(?:episode[-_ /]?|ep[-_ ]?|e)?(\\d{1,3})/?$`, "i");
 const STRONG_FILM = new RegExp(`/(?:${FILM_WORD})/((?:tt\\d{6,9}|\\d{1,9})(?:[-_][^/]*)?)/?$`, "i");
 
+/** A piece of an address as text. A "%" that is no escape ("/100%-wolf") leaves it as it is. */
+function decoded(s) {
+  const part = s.slice(0, 2 * MAX_TITLE);
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 /** season / episode (and the ids the address carries) out of an address such as /tv/62560/2/8 or /watch/mr-robot-season-2-episode-8. */
 export function parseUrlHints(url) {
   let u;
@@ -399,7 +412,7 @@ export function parseUrlHints(url) {
     if (imdb) return { imdbId: imdb[1].toLowerCase() };
     const tmdb = /^(\d{1,9})(?:[-_]|$)/.exec(seg);
     if (tmdb) return { tmdbId: Number(tmdb[1]) };
-    return { slug: clean(decodeURIComponent(seg).replace(/[-_+]+/g, " ")) };
+    return { slug: clean(decoded(seg).replace(/[-_+]+/g, " ")) };
   };
   const path = u.pathname.replace(/\/+$/, "");
   // 1. /tv/62560/2/8 (also behind /watch/, /player/, /embed/ ...)
@@ -413,7 +426,7 @@ export function parseUrlHints(url) {
   const film = STRONG_FILM.exec(path);
   if (film) return { ...idFields(film[1]), strong: true, kind: "movie" };
   // 4. words in the slug: mr-robot-season-2-episode-8, mr-robot-s02e08
-  const words = decodeURIComponent(path).replace(/[-_/+]+/g, " ").trim();
+  const words = decoded(path).replace(/[-_/+]+/g, " ").trim();
   const m = findMarker(words);
   if (m && m.season !== undefined && m.episode !== undefined) return { season: m.season, episode: m.episode, slug: clean(words.slice(0, m.index)) };
   return m ? { ...(m.season !== undefined ? { season: m.season } : {}), ...(m.episode !== undefined ? { episode: m.episode } : {}) } : null;

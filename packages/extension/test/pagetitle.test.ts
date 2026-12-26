@@ -170,6 +170,15 @@ describe("a site's words that are also a title's (issue 19)", () => {
     expect(names("CoolSite - Free Guy (2021)")[1]).toEqual({ title: "Free Guy", year: 2021 });
     expect(names("Wonder Woman 1984").map((c: { title?: string }) => c.title)).toEqual(["Wonder Woman", "Wonder Woman 1984"]);
   });
+  it("a page's title or address made to be slow, or with a stray %, is read at once like any other", () => {
+    expect(understandPage({ title: "100% Wolf (2020)", url: "https://x.example/film/100%-wolf" })).toMatchObject({ title: "100% Wolf", year: 2020 });
+    const started = Date.now();
+    for (const s of ["'", "- ", "watch ", "(2021) ", "A ", "free online "]) {
+      const long = s.repeat(20_000);
+      titleCandidates({ title: `a${long}b`, og: long, h1: long, overlay: long, url: `https://x.example/${encodeURIComponent(long).slice(0, 9999)}`, jsonld: [JSON.stringify({ "@type": "Movie", name: long })] });
+    }
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
   it("a number alone is no title", () => {
     expect(names("404")).toEqual([]);
   });

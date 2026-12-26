@@ -29,8 +29,11 @@ const ADDRESS = new RegExp(`(?:https?:\\/\\/|www\\.|\\bt\\.me\\/)\\S+|\\b[a-z0-9
  * not written with a capital after its dot, and a line all in capitals says nothing about "ME.AM".
  */
 function addressesIn(line: string): string[] {
-  const shouting = !/\p{Ll}/u.test(line) && /\p{Lu}.*\s.*\p{Lu}/u.test(line);
-  return (line.match(ADDRESS) ?? []).filter((a) => {
+  const found = line.match(ADDRESS) ?? [];
+  if (!found.length) return [];
+  // several words, and no small letter in them
+  const shouting = !/\p{Ll}/u.test(line) && line.split(/\s+/).filter((w) => /\p{Lu}/u.test(w)).length > 1;
+  return found.filter((a) => {
     if (/^(?:https?:|www\.|t\.me\/)/i.test(a)) return true;
     const [name, end] = [a.slice(0, a.indexOf(".")), a.slice(a.indexOf(".") + 1)];
     if (/^\p{Lu}\p{Ll}/u.test(end) || (/^\p{Lu}/u.test(end) && /\p{Ll}/u.test(name))) return false;
@@ -132,6 +135,9 @@ export interface CleanOptions {
   edgeCues?: number;
 }
 
+/** The clean-up looks at this much of a line. */
+const MAX_LINE = 400;
+
 const SDH_BRACKET = /\[[^\]\n]{1,80}\]|\((?!\s*\d+\s*\))[^)\n]{1,80}\)/g;
 const SDH_LABEL = /^(-\s*)?(\p{Lu}[\p{Lu}\p{N} .'\-]{1,24}):\s+/u;
 
@@ -145,13 +151,14 @@ export function cleanCues(cues: readonly Cue[], opts: CleanOptions = {}): { cues
     let lines = cue.text.split("\n");
     const kept: string[] = [];
     let wholeCue = false;
-    const plain = lines.map((l) => l.replace(/<[^>]+>/g, ""));
+    // (a line of a film is far shorter; a file made to be slow to read has none longer to work with)
+    const plain = lines.map((l) => l.slice(0, MAX_LINE).replace(/<[^<>]+>/g, ""));
     for (const [n, line] of lines.entries()) {
       const forms = spellings(plain[n] as string);
       const brand = forms.some((f) => BRAND_ADS.some((p) => p.test(f)));
       const addresses = addressesIn(plain[n] as string);
       // the words of an advert may stand on the line above its address ("Tired of searching for subtitles?")
-      const advert = addresses.length > 0 && isAddressAd(atEdge ? plain.join(" ") : (plain[n] as string), addresses, atEdge) && !insideSentence(plain[n - 1], plain[n] as string, plain[n + 1]);
+      const advert = addresses.length > 0 && isAddressAd(atEdge ? plain.slice(0, 6).join(" ") : (plain[n] as string), addresses, atEdge) && !insideSentence(plain[n - 1], plain[n] as string, plain[n + 1]);
       const ad = brand || advert || forms.some((f) => AD_PHRASES.some((p) => p.test(f)));
       const credit = atEdge && forms.some(isCredit);
       if (ad || credit) {

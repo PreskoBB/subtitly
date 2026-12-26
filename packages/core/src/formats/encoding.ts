@@ -44,7 +44,7 @@ const LEAST_WORDS = 0.05;
 
 /** How much of the text are everyday words of one of these languages, 0..1: near nothing when it was decoded wrongly. */
 function readsAs(text: string, langs: readonly string[]): number {
-  const words = comparable(text.replace(/<[^>\n]*>|\{[^}\n]*\}/g, " ")).match(/[\p{L}\p{M}'’]+/gu) ?? [];
+  const words = comparable(text.replace(/<[^<>\n]{0,200}>|\{[^{}\n]{0,200}\}/g, " ")).match(/[\p{L}\p{M}'’]+/gu) ?? [];
   let best = 0;
   for (const lang of langs) {
     let hits = 0;

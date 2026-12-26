@@ -162,6 +162,15 @@ describe("the advert clean-up and dialogue (issue 18)", () => {
   });
 });
 
+describe("a subtitle file made to be slow to read", () => {
+  it.each(["A", "A ", "subtitles and ", "synced by ", "<", "<i>", "foo.com ", " ", "[(", "превод от "])("lines of %j repeated 20 000 times are cleaned at once", (s) => {
+    const long = s.repeat(20_000);
+    const started = Date.now();
+    cleanCues([cue(1, 0, 1000, long), cue(2, 1000, 2000, `X.TO ${long}\nfoo.com\n${long}x`)]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("subtitle files in old encodings (issue 13)", () => {
   const encode = (label: string, text: string): Uint8Array => {
     const table = new Map(Array.from({ length: 256 }, (_, i) => [new TextDecoder(label).decode(new Uint8Array([i])), i]));
