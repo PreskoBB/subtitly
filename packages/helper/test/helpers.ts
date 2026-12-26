@@ -29,7 +29,7 @@ export interface FakeLog {
   /** The story notes handed to each translate call (undefined = first time). */
   bibles: unknown[];
   /** What each translate call was told besides the cues: first-minutes pass, reused lines, quick notes, checkpoint folder. */
-  translateCalls: { quick: boolean; n: number; prefilled: number; priorBible: unknown; checkpointDir: string | undefined; resume: boolean | undefined; model: string; reuseFrom: string | undefined }[];
+  translateCalls: { quick: boolean; n: number; prefilled: number; priorBible: unknown; checkpointDir: string | undefined; resume: boolean | undefined; model: string; reuseFrom: string | undefined; maxUsd?: number | undefined }[];
   /** Checkpoint folders removed after a finished job. */
   dropped: string[];
   /** The pieces of sound the fake listening actually sent (after beforeChunk said yes). */
@@ -120,7 +120,7 @@ export function fakeDeps(o: FakeOptions = {}): { deps: EngineDeps; log: FakeLog;
     translate: async (p) => {
       if (o.delayMs) await wait(o.delayMs);
       p.signal.throwIfAborted();
-      log.translateCalls.push({ quick: !!p.quick, n: p.cues.length, prefilled: p.prefilled?.size ?? 0, priorBible: p.priorBible, checkpointDir: p.checkpointDir, resume: p.resume, model: p.model, reuseFrom: p.reuseFrom });
+      log.translateCalls.push({ quick: !!p.quick, n: p.cues.length, prefilled: p.prefilled?.size ?? 0, priorBible: p.priorBible, checkpointDir: p.checkpointDir, resume: p.resume, model: p.model, reuseFrom: p.reuseFrom, maxUsd: p.maxUsd });
       if (p.quick && o.quickFails) throw new Error("quick notes failed");
       const failure = o.translateError?.(p.model);
       if (failure) throw failure;

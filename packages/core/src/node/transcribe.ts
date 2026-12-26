@@ -64,8 +64,23 @@ export interface TranscribeMediaOptions {
   /** Asked right before each chunk is sent (nothing paid yet): false stops the run (ChunkStoppedError). */
   beforeChunk?: (chunk: Chunk) => boolean;
   onAudioProgress?: (fraction: number) => void;
+  /**
+   * A stretch of the media that was heard already (its words, in milliseconds of the media's own time): it is not sent again. The media
+   * before and after it is heard as usual, the part after it first (that is where a person who watches goes next). Its
+   * two ends are taken as they are: the caller cut them at quiet moments, so no word is split there.
+   * Several stretches may be given (they must not overlap): the media right after the FIRST one listed is heard first,
+   * then the other gaps in the order of the film.
+   */
+  heard?: HeardStretch | HeardStretch[];
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+}
+
+export interface HeardStretch {
+  startSec: number;
+  endSec: number;
+  words: Word[];
+  language?: string;
 }
 
 export interface TranscribeMediaResult {
@@ -141,7 +156,8 @@ export async function transcribeMedia(o: TranscribeMediaOptions): Promise<Transc
 
   let collected: Collected;
   try {
-    collected = fast ? await runFast() : await runWhole();
+    const heardBefore = (Array.isArray(o.heard) ? o.heard : o.heard ? [o.heard] : []).filter((h) => h.endSec > h.startSec);
+    collected = heardBefore.length ? await runAround(heardBefore) : fast ? await runFast() : await runWhole();
   } finally {
     if (!o.keepWork) await Promise.all(files.map((f) => rm(f.file, { force: true })));
   }
@@ -200,6 +216,61 @@ export async function transcribeMedia(o: TranscribeMediaOptions): Promise<Transc
     });
     asrStep(r, t);
     return collect(chunks, [r]);
+  }
+
+  /** The media around the stretches that were heard before: what comes right after the first one listed first, then the other gaps in order. */
+  async function runAround(list: HeardStretch[]): Promise<Collected> {
+    let t = Date.now();
+    const audio = await prep({});
+    files.push(audio);
+    step({ name: "audio", ms: Date.now() - t, detail: `${audio.durationSec.toFixed(0)} s of audio, ${audio.silences.length} silences` });
+    const end = audio.durationSec;
+    const clamp = (v: number): number => Math.min(Math.max(0, v), end);
+    // in the order of the film, each inside the media and none reaching into the one before it
+    const stretches = [...list].sort((x, y) => x.startSec - y.startSec).map((h) => ({ h, a: clamp(h.startSec), b: clamp(h.endSec) }));
+    for (let i = 1; i < stretches.length; i++) stretches[i]!.a = Math.max(stretches[i]!.a, stretches[i - 1]!.b);
+    const gaps: Array<{ from: number; to: number; first: boolean }> = [];
+    let at = 0;
+    for (const x of stretches) {
+      gaps.push({ from: at, to: x.a, first: false });
+      at = Math.max(at, x.b);
+    }
+    gaps.push({ from: at, to: end, first: false });
+    // the gap that starts where the first listed stretch ends is where a person who watches goes next
+    const lead = stretches.find((x) => x.h === list[0]);
+    for (const g of gaps) g.first = !!lead && Math.abs(g.from - lead.b) < 1e-6;
+    // (a rest of under two seconds holds no speech worth a request)
+    const part = (from: number, to: number): Chunk[] =>
+      to - from < 2
+        ? []
+        : planChunks({
+            durationSec: to - from,
+            silences: audio.silences.filter((x) => x.end > from && x.start < to).map((x) => ({ start: Math.max(0, x.start - from), end: Math.min(to, x.end) - from })),
+            firstChunkSec: 0,
+            maxChunkSec: o.maxChunkSec ?? ASR_MAX_CHUNK_SEC,
+            maxBytes: o.maxBytes ?? ASR_MAX_BYTES,
+            bitrateKbps: audio.bitrateKbps,
+          }).map((c) => ({ ...c, startSec: c.startSec + from, endSec: c.endSec + from }));
+    const ordered = [...gaps.filter((g) => g.first), ...gaps.filter((g) => !g.first)];
+    const chunks = ordered.flatMap((g) => part(g.from, g.to)).map((c, index) => ({ ...c, index }));
+    plannedTotal = Math.max(1, chunks.length);
+    step({ name: "plan", ms: 0, detail: `${Math.round(stretches.reduce((n, x) => n + (x.b - x.a), 0))} s heard before in ${stretches.length} stretch(es); ${chunks.length} chunk(s) around: ${chunks.map((c) => `${Math.round(c.durationSec)}s`).join(", ")}` });
+    t = Date.now();
+    const r = await transcribeChunks({
+      chunks,
+      getAudio: async (chunk) => ({ bytes: await cutAudioChunk(audio.file, chunk, o.env), format: "ogg" }),
+      ...asrCommon,
+    });
+    asrStep(r, t);
+    const c = collect(chunks, [r]);
+    // (words are in milliseconds of the media's own time)
+    const inside = (ms: number): boolean => stretches.some((x) => ms >= x.a * 1000 && ms < x.b * 1000);
+    c.words = [...c.words.filter((w) => !inside(w.start)), ...stretches.flatMap((x) => x.h.words)].sort((x, y) => x.start - y.start);
+    if (!c.language) {
+      const known = list.find((h) => h.language)?.language;
+      if (known) c.language = known;
+    }
+    return c;
   }
 
   async function runFast(): Promise<Collected> {

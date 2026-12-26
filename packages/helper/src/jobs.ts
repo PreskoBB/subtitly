@@ -19,13 +19,16 @@ import {
   NoAudioError,
   NoSourceError,
   OverBudgetError,
+  PageSoundError,
   type PaidAsk,
   SourceMissingError,
+  StreamFetchError,
   WrongLanguageError,
+  YtdlpError,
   classifyError,
   offersFallback,
 } from "./errors.js";
-import { type EstimateRoute, estimateUsd, maxUsdFor, pricePerHour, usdToEur } from "./estimate.js";
+import { type EstimateRoute, estimateUsd, maxUsdFor, pricePerHour, translateUsdForText, usdToEur } from "./estimate.js";
 import { FALLBACK_TRANSLATION_MODEL, TRANSLATION_MODELS, isKnownTranslationModel } from "./models.js";
 import { NOT_FOUND_STALE_MS, ONLINE_RETRY_UNREACHABLE_MS, type RecordStore, type VideoRecord } from "./records.js";
 import { SHIFT_LIMIT_MS, shiftCues } from "./shift.js";
@@ -54,8 +57,12 @@ export interface StepInfo {
 }
 
 export interface JobInput {
-  /** file: a video on this PC; url: a page yt-dlp can read; stream: a media URL ffmpeg can read (from the browser extension); cues: subtitles found on a page, to translate. */
-  kind: "file" | "url" | "stream" | "cues";
+  /**
+   * file: a video on this PC; url: a page yt-dlp can read; stream: a media URL ffmpeg can read (from the browser extension);
+   * cues: subtitles found on a page, to translate; page: a page the person watches in a browser (the overlay): the app
+   * finds the video's stream itself, in its own hidden window. A page job keeps its title, never its address.
+   */
+  kind: "file" | "url" | "stream" | "cues" | "page";
   path?: string;
   url?: string;
   /** stream/cues from the extension: the page the video plays on (the stream URL itself changes between visits). */
@@ -155,7 +162,7 @@ export interface Job {
    * The first minutes are translated and saved while the rest of the film is still being heard: the file at `path`
    * holds subtitles up to `untilMs` and is replaced by the whole film when the job finishes.
    */
-  partial?: { path: string; cues: number; untilMs: number; besideVideo: boolean; /** when it was saved */ at: number };
+  partial?: { path: string; cues: number; untilMs: number; /** where it starts, when not at the video's start (the minutes a person is watching came first) */ fromMs?: number; besideVideo: boolean; /** when it was saved */ at: number };
   /** The person saw the price of the paid step and said yes (the window's price card, the extension's popup, the overlay). */
   confirmPaid?: boolean;
   /** The price (USD) the person said yes to: a paid step that would cost more asks again. Undefined: the caller showed its own price. */
@@ -206,7 +213,92 @@ export interface CreateJobRequest {
   resendOf?: string;
   /** A file job that skips the free rungs and makes the AI version the manual way (needs confirmPaid). */
   way?: "translate" | "listen";
+  /**
+   * The overlay's "from the sound": `url` is the page a browser plays the video on. The app opens it in its own hidden
+   * window to find the stream. durationSec: the video's length as its player reports it (the price comes from it, and
+   * only a stream of that length is listened to).
+   */
+  pageSound?: { durationSec?: number; /** where the person is in the video (seconds): the minutes from there are made first */ positionSec?: number };
+  /**
+   * A stream from the extension: how long the page's player says the video is. Work kept for a page is found by the
+   * address AND this length, so the next episode at the same address never gets the last one's subtitles.
+   */
+  videoSec?: number;
 }
+
+/** A stream the app's page reader saw a page's player load: its address, what it is, and the headers the player sent. */
+export interface PageStreamCandidate {
+  url: string;
+  kind: "hls" | "dash" | "media";
+  role?: "master" | "media";
+  /** The request headers the page's player sent for it, one "Name: value" per line (Referer, Origin, User-Agent, Cookie). */
+  headers?: string;
+}
+
+/** What the page reader came back with: the streams it saw (best first) and what it noticed about the page. */
+export interface PageReading {
+  candidates: PageStreamCandidate[];
+  /** The page's player asked the browser for a key system: a protected (DRM) video. */
+  drm?: boolean;
+  /**
+   * Why the page gave no stream, as far as the reader can tell: blocked = it asks for a sign-in or a "not a robot" check
+   * (or the site refused the request); failed = it did not open (an error page, no connection, the time limit);
+   * local = its address is on this PC or the local network.
+   */
+  problem?: "blocked" | "failed" | "local";
+}
+
+/** How far a stream's length may be from the length the player reported and still be the same video. */
+export const PAGE_LENGTH_SLACK = 0.02;
+export const PAGE_LENGTH_SLACK_SEC = 3;
+export const lengthFits = (sec: number, expectedSec: number): boolean => Math.abs(sec - expectedSec) <= Math.max(PAGE_LENGTH_SLACK_SEC, expectedSec * PAGE_LENGTH_SLACK);
+/**
+ * Is what plays on a page now the video that was heard there before? A player can change the episode without changing the
+ * address, so the address alone does not say it: its length does, a second either way (the player's own number, which
+ * moves by a fraction from one opening to the next). An unknown length says nothing against it.
+ */
+const PAGE_SAME_SEC = 1;
+export const sameVideoLength = (a: number | undefined, b: number | undefined): boolean => !a || !b || Math.abs(Math.round(a) - Math.round(b)) <= PAGE_SAME_SEC;
+/** The lengths a page's kept work may be under: the video's own first (new work is kept under it), then a second either way. */
+const pageSecs = (durationSec: number | undefined): Array<number | undefined> => {
+  if (!durationSec || !(durationSec > 0)) return [undefined];
+  const sec = Math.round(durationSec);
+  return [sec, sec - PAGE_SAME_SEC, sec + PAGE_SAME_SEC];
+};
+/** Did this fetch fail because the server could not be reached (no answer at all), as opposed to an answer that says no? */
+function unreached(e: unknown): boolean {
+  for (let x: unknown = e, i = 0; x && i < 6; x = (x as { cause?: unknown }).cause, i++) {
+    const code = String((x as { code?: unknown }).code ?? "");
+    const text = String((x as { message?: unknown }).message ?? "");
+    if (/^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)) return true;
+    if (/socket hang up|fetch failed|terminated|network (?:is )?unreachable|getaddrinfo|other side closed|timed out/i.test(text) && !/HTTP \d{3}/.test(text)) return true;
+  }
+  return false;
+}
+
+/** How many of a page's streams are measured at most (the best-ranked ones). */
+const PAGE_PROBE_MAX = 8;
+/** Without a length to compare with, a stream this long is the video itself (an advert or a trailer is the short one). */
+const PAGE_LONG_SEC = 20 * 60;
+/**
+ * A watched video this long gets the minutes the person is at first: a part of the stream is fetched and heard at once
+ * (from a little before where they are, to this far ahead) while the whole of it is still on its way.
+ */
+export const AHEAD_FROM_SEC = 10 * 60;
+/** The first part is short, so that the first lines come soon (on a slow site every minute of it is megabytes). */
+export const AHEAD_FIRST_SEC = 3 * 60;
+/** Each further part: they follow one another while the whole stream is still on its way. */
+export const AHEAD_SEC = 8 * 60;
+export const AHEAD_BACK_SEC = 20;
+/** When the whole stream's turn comes, the heard minutes should reach this far ahead of where the person is: one more part otherwise. */
+export const AHEAD_KEEP_SEC = 6 * 60;
+/**
+ * Never more parts than this: 3 + 8 + 8 minutes. The parts' lines are translated quickly, with notes from the first part
+ * only, and the finished subtitles keep them (nothing is translated twice); the rest of the film gets the full
+ * translation with notes from the whole of it. A stream so slow that 19 minutes are not enough is waited for.
+ */
+export const AHEAD_MAX_PARTS = 3;
+type StreamLength = number | "live" | "drm" | "unreadable" | "unreached" | "unknown";
 
 /** What the version list offers besides the sites' files: the two manual ways, with their price before anything runs. */
 export interface WayOptions {
@@ -273,6 +365,34 @@ interface EarlyDone {
   bible?: unknown;
 }
 
+/** A stretch of a video that was heard before the whole of it was fetched: its words, in milliseconds of the video's own time. */
+export interface HeardBefore {
+  startSec: number;
+  endSec: number;
+  words: Word[];
+  language?: string;
+}
+
+/** What listening ahead leaves for the rest of the job: the stretch, what it cost, and its quick translation. */
+interface AheadDone {
+  heard: HeardBefore;
+  /** what the listening cost (part of what the yes covers for the whole video) */
+  costUsd: number;
+  /** ...and with its quick translation: everything the job had paid when only this was done */
+  spentUsd: number;
+  early?: EarlyDone;
+  /** Other stretches of this video that an earlier job heard (and paid for) before it failed: not heard again either. */
+  kept?: HeardBefore[];
+  /** `heard` itself came from an earlier job too: nothing of it was paid by this one, so it takes nothing off its yes. */
+  paidBefore?: boolean;
+}
+
+/** What the job's step says once some minutes are ready: the first ones, or the ones from where the person is. */
+function partialDetail(p: { untilMs: number; fromMs?: number }): Msg {
+  const minutes = Math.max(1, Math.round((p.untilMs - (p.fromMs ?? 0)) / 60_000));
+  return m(p.fromMs && p.fromMs >= 60_000 ? "detail.nextMinutes" : "detail.firstMinutes", { minutes });
+}
+
 /** The first part of a film as the speech model returns it: its words, and where it ends. */
 export interface FirstPart {
   words: Word[];
@@ -295,7 +415,7 @@ export interface EngineDeps {
    * onChunk: a piece was heard and paid for: how much sound it held and what it cost (the running cost: a listening that
    * stops half-way still counts what it paid). beforeChunk: asked before each piece is sent; false = not sent.
    */
-  transcribe(p: { path: string; model: string; workDir: string; signal: AbortSignal; onChunk: (done: number, total: number, chunkSec?: number, costUsd?: number) => void; beforeChunk?: (chunkSec: number) => boolean; onFirstChunk?: (part: FirstPart) => void }): Promise<TranscribeResult>;
+  transcribe(p: { path: string; model: string; workDir: string; signal: AbortSignal; onChunk: (done: number, total: number, chunkSec?: number, costUsd?: number) => void; beforeChunk?: (chunkSec: number) => boolean; onFirstChunk?: (part: FirstPart) => void; /** a stretch heard before (words in ms of the file's own time): not sent again, the rest is heard around it */ heard?: HeardBefore | HeardBefore[] }): Promise<TranscribeResult>;
   /**
    * ONLINE SUBTITLE SEARCH SLOT. Not built yet: another module (packages/core search + node/sync) will provide
    * `findSubtitles(videoPath, { targetLang })` here. Free, so the engine may call it again on later requests.
@@ -328,6 +448,11 @@ export interface EngineDeps {
     priorBible?: unknown;
     /** The checkpoint folder of an earlier run of these cues with another model: what it finished is reused, never paid again. */
     reuseFrom?: string;
+    /**
+     * What the person's yes still covers: the translation stops (OverBudgetError) instead of costing more. On every
+     * failure the error says what the answers so far cost (paidUsd), so it is counted on the job and in the month.
+     */
+    maxUsd?: number;
   }): Promise<TranslateResult>;
   /** Forget a job's checkpoint folder once its result is safely saved. */
   dropCheckpoint?(dir: string): Promise<void>;
@@ -348,6 +473,24 @@ export interface EngineDeps {
    * page handed the address (with the page it is on): it goes through safe-net.ts (page-stream.ts), never ffmpeg's own fetch.
    */
   streamAudio(url: string, headers: string | undefined, workDir: string, signal: AbortSignal, from?: { pageUrl?: string }): Promise<{ file: string; cleanup(): Promise<void> }>;
+  /**
+   * A part of a page's stream (from startSec, durSec long) without fetching the rest: the file's first moment is startSec
+   * of the video and its last endSec, both moved to a quiet moment nearby. Left out where it cannot be done: the whole
+   * stream is then fetched before anything is heard.
+   */
+  streamWindow?(url: string, headers: string | undefined, workDir: string, signal: AbortSignal, from: { pageUrl?: string }, w: { startSec: number; durSec: number; /** start exactly there (the part before ended there) */ exactStart?: boolean }): Promise<{ file: string; startSec: number; endSec: number; cleanup(): Promise<void> }>;
+  /**
+   * The overlay's "from the sound": opens the page in the app's own hidden, muted window (the desktop app's page reader)
+   * and says which streams its player loaded. `accept` is asked whenever new streams show up: the index of the one to
+   * listen to ends the reading at once, undefined keeps it looking until its time limit. Left out where there is no such
+   * window (a helper without the desktop app): the sound of a watched page is then never offered.
+   */
+  readPage?(pageUrl: string, o: { signal: AbortSignal; accept(candidates: PageStreamCandidate[]): Promise<number | undefined> }): Promise<PageReading>;
+  /**
+   * How long a page's stream is (seconds), through safe-net.ts and without fetching the film; undefined when it does not
+   * say. Throws what streamAudio throws (a refused address, a live or protected stream, one that cannot be read).
+   */
+  streamLength?(url: string, headers: string | undefined, signal: AbortSignal, from: { pageUrl?: string }): Promise<number | undefined>;
 }
 
 export interface EngineContext {
@@ -484,7 +627,15 @@ export class JobManager {
   private jobs: Job[] = [];
   private readonly controllers = new Map<string, AbortController>();
   /** Per-job data that is too big or too private for jobs.json: page subtitles, stream headers. */
-  private readonly extra = new Map<string, { cues?: Cue[]; sourceLang?: string; headers?: string }>();
+  private readonly extra = new Map<string, { cues?: Cue[]; sourceLang?: string; headers?: string; videoSec?: number }>();
+  /**
+   * The page of each "page" job (the overlay's from-the-sound) and the length its player reported: in memory only. The
+   * address of what a person watches is never written to jobs.json; after a restart such a job cannot be sent again
+   * from the window (the video's own card can).
+   */
+  private readonly pages = new Map<string, { url: string; durationSec?: number; positionSec?: number }>();
+  /** What a page job heard ahead of the whole stream: kept while the job runs, so a second fetch of the stream does not hear it again. */
+  private readonly aheads = new Map<string, AheadDone>();
   private readonly running = new Set<Promise<void>>();
   /** Checkpoint folders of each running job: removed when the job has finished and saved its result. */
   private readonly checkpoints = new Map<string, string[]>();
@@ -544,11 +695,16 @@ export class JobManager {
    * earlier job's "typed" origin with another address. A resend of a job that is gone keeps the request's source, as a
    * page's (originOf).
    */
-  private resendSource<T extends { path?: string; uri?: string; url?: string; streamUrl?: string; cues?: Cue[]; resendOf?: string }>(req: T): T {
+  private resendSource<T extends { path?: string; uri?: string; url?: string; streamUrl?: string; cues?: Cue[]; resendOf?: string; pageSound?: { durationSec?: number }; title?: string }>(req: T): T {
     const orig = req.resendOf !== undefined ? this.get(req.resendOf) : undefined;
     if (!orig) return req;
     const { path: _p, uri: _u, url: _l, streamUrl: _s, cues: _c, ...rest } = req;
     if (orig.input.kind === "file") return { ...rest, path: orig.input.path, ...(orig.videoUri ? { uri: orig.videoUri } : {}) } as T;
+    if (orig.input.kind === "page") {
+      // the same page again, found the same way (its address is only in memory: gone after a restart)
+      const page = this.pages.get(orig.id);
+      return { ...rest, ...(page ? { url: page.url } : {}), pageSound: page?.durationSec ? { durationSec: page.durationSec } : {}, title: orig.input.title } as T;
+    }
     const link = orig.input.kind === "url" ? orig.input.url : (orig.input.pageUrl ?? orig.input.url);
     return { ...rest, ...(link ? { url: link } : {}) } as T;
   }
@@ -563,18 +719,21 @@ export class JobManager {
     const given = Array.isArray(req.cues) ? withoutAdverts(sanitizeCues(req.cues)) : [];
     const title = (req.title ?? "").trim().slice(0, 200);
     let input: JobInput;
+    const pageSound = !path && req.pageSound ? req.pageSound : undefined;
     if (path) input = { kind: "file", path, title: basename(path, extname(path)) };
+    else if (pageSound) input = { kind: "page", title: title || "video" };
     else if (given.length > 0) input = { kind: "cues", title: title || "subtitles", ...(url ? { pageUrl: url } : {}) };
     else if (streamUrl) input = { kind: "stream", url: streamUrl, title: title || "video", ...(url ? { pageUrl: url } : {}) };
     else input = { kind: "url", url, title: title || url || "" };
 
+    const streamSec = typeof req.videoSec === "number" && Number.isFinite(req.videoSec) && req.videoSec > 0 ? req.videoSec : undefined;
     // one job per video + language: a second click joins the running one (for extension jobs the page is the video)
     const same = this.jobs.find(
       (j) =>
         (j.state === "running" || j.state === "queued") &&
         j.lang === lang &&
         j.input.kind === input.kind &&
-        (path ? j.input.path === path : !!url && (j.input.url === url || j.input.pageUrl === url)),
+        (path ? j.input.path === path : !!url && (j.input.url === url || (j.input.pageUrl === url && sameVideoLength(this.extra.get(j.id)?.videoSec, streamSec)) || (this.pages.get(j.id)?.url === url && sameVideoLength(this.pages.get(j.id)?.durationSec, pageSound?.durationSec)))),
     );
     if (same) return same;
 
@@ -600,7 +759,16 @@ export class JobManager {
     this.jobs.push(job);
     this.trim();
     if (input.kind === "cues") this.extra.set(job.id, { cues: given, sourceLang: normalizeLangCode(req.sourceLang) });
-    if (input.kind === "stream") this.extra.set(job.id, { headers: req.headers });
+    if (input.kind === "stream") this.extra.set(job.id, { headers: req.headers, ...(streamSec ? { videoSec: streamSec } : {}) });
+    if (input.kind === "page") {
+      const sec = Number(pageSound?.durationSec);
+      const at = Number(pageSound?.positionSec);
+      if (url) this.pages.set(job.id, { url, ...(Number.isFinite(sec) && sec > 0 ? { durationSec: sec } : {}), ...(Number.isFinite(at) && at > 0 ? { positionSec: at } : {}) });
+      if (!url || !/^https?:\/\//i.test(url)) {
+        this.fail(job, new NoSourceError());
+        return job;
+      }
+    }
 
     if (input.kind === "url" && !url) {
       this.fail(job, new NoSourceError());
@@ -610,6 +778,11 @@ export class JobManager {
       this.fail(job, new NoSourceError());
       return job;
     }
+    // The person answered a price question (the yes arrives as a new job that repeats the asking one): the question's
+    // own line leaves the list. It was never more than a question, and left there it reads "Waiting for your OK" next
+    // to the finished subtitles of the same film.
+    const asked = request.resendOf !== undefined && request.confirmPaid ? this.get(request.resendOf) : undefined;
+    if (asked && asked.id !== job.id && asked.state === "error" && asked.error?.code === "confirmPaid" && !asked.output && asked.lang === job.lang) this.remove(asked.id);
     this.emit(job);
     this.schedule(job);
     return job;
@@ -950,7 +1123,7 @@ export class JobManager {
       job.route = "translate";
       this.step(job, "find", "done");
       this.step(job, "read", "done", source.detail);
-      this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(source.cues)));
+      this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(source.cues)), source.cues);
       await this.gate(job, { kind: "translate", ...(source.from ? { from: source.from } : {}) });
       cues = await this.translate(job, source.cues, source.from, deps, signal, hash);
     } else {
@@ -1023,6 +1196,7 @@ export class JobManager {
     const job = this.get(id);
     if (!job || job.state === "running" || job.state === "queued") return false;
     this.jobs = this.jobs.filter((j) => j.id !== id);
+    this.pages.delete(id);
     this.persist();
     return true;
   }
@@ -1045,7 +1219,10 @@ export class JobManager {
 
   private trim(): void {
     const done = this.jobs.filter((j) => j.state !== "running" && j.state !== "queued").sort((a, b) => b.createdAt - a.createdAt);
-    for (const old of done.slice(40)) this.jobs = this.jobs.filter((j) => j.id !== old.id);
+    for (const old of done.slice(40)) {
+      this.jobs = this.jobs.filter((j) => j.id !== old.id);
+      this.pages.delete(old.id);
+    }
   }
 
   private emit(job: Job): void {
@@ -1115,6 +1292,7 @@ export class JobManager {
       if (job.input.kind === "file") await this.runFile(job, ac.signal);
       else if (job.input.kind === "stream") await this.runStream(job, ac.signal);
       else if (job.input.kind === "cues") await this.runCues(job, ac.signal);
+      else if (job.input.kind === "page") await this.runPage(job, ac.signal);
       else await this.runUrl(job, ac.signal);
       job.state = "done";
       job.finishedAt = this.now();
@@ -1193,9 +1371,9 @@ export class JobManager {
     });
   }
 
-  /** The key under which the words heard on a web page are kept (address without tracking parameters + speech model). */
-  private async pageWordsKey(page: string): Promise<string> {
-    return this.cacheKeyFor({ kind: "page-words", page: normalizePageUrl(page), asrModel: this.modelNames().transcription });
+  /** The key under which the words heard on a web page are kept (address without tracking parameters, the video's length when the player said it, speech model). */
+  private async pageWordsKey(page: string, sec?: number): Promise<string> {
+    return this.cacheKeyFor({ kind: "page-words", page: normalizePageUrl(page), ...(sec ? { sec } : {}), asrModel: this.modelNames().transcription });
   }
 
   /** The words heard on this page before (a job that was interrupted after the paid listening): the audio is not fetched, nothing is paid for again. */
@@ -1209,6 +1387,29 @@ export class JobManager {
       /* unreadable: listen again */
     }
     return undefined;
+  }
+
+  /**
+   * The minutes of a page that were heard ahead of its whole stream, kept when the job did not finish (the stream could
+   * not be fetched, the app was closed): the next job for that page starts with them instead of hearing them again.
+   */
+  private async aheadKey(page: string, sec: number | undefined): Promise<string> {
+    return this.cacheKeyFor({ kind: "page-ahead", page: normalizePageUrl(page), ...(sec ? { sec } : {}), asrModel: this.modelNames().transcription });
+  }
+
+  private async cachedAhead(page: string, lang: string, durationSec: number | undefined): Promise<{ stretches: HeardBefore[]; early?: EarlyDone } | undefined> {
+    let text: string | undefined;
+    for (const sec of pageSecs(durationSec)) text ??= (await this.ctx.deps.cacheGet(await this.aheadKey(page, sec))) || undefined;
+    if (!text) return undefined;
+    try {
+      const a = JSON.parse(text) as { heard?: HeardBefore; stretches?: HeardBefore[]; early?: EarlyDone; lang?: string };
+      const ok = (h: HeardBefore | undefined): h is HeardBefore => !!h && Array.isArray(h.words) && h.words.length > 0 && h.endSec > h.startSec;
+      const stretches = (a.stretches ?? [a.heard]).filter(ok).sort((x, y) => x.startSec - y.startSec);
+      if (stretches.length === 0) return undefined;
+      return { stretches, ...(a.early && a.lang === lang ? { early: a.early } : {}) };
+    } catch {
+      return undefined;
+    }
   }
 
   private async findTranscript(hash: string): Promise<{ wordsKey: string; text: string } | undefined> {
@@ -1259,9 +1460,13 @@ export class JobManager {
     throw new ConfirmPaidError(job.estimateUsd, { kind: "translate", where: "heard", ...(spoken ? { from: spoken } : {}) });
   }
 
-  private setEstimate(job: Job, route: EstimateRoute, durationSec: number): void {
+  private setEstimate(job: Job, route: EstimateRoute, durationSec: number, text?: readonly Cue[]): void {
     const s = this.ctx.settings();
-    job.estimateUsd = estimateUsd(route, durationSec, { translationModel: this.modelNames(job).translation, transcriptionModel: s.transcriptionModel, reviewPass: s.reviewPass });
+    const byLength = estimateUsd(route, durationSec, { translationModel: this.modelNames(job).translation, transcriptionModel: s.transcriptionModel, reviewPass: s.reviewPass });
+    // A translation whose text is in hand: when the text costs more than the film's length suggests (a talkative film),
+    // its own price is the one asked about, so the yes covers what the translation will really be held to. It never
+    // goes below the price by length: that one has held for ordinary films, and the price by text is measured on few.
+    job.estimateUsd = route === "translate" && text && text.length > 0 ? Math.max(byLength, this.textUsd(job, text)) : byLength;
     if (durationSec > 0) this.durations.set(job.id, durationSec);
     this.routes.set(job.id, route);
     this.emit(job);
@@ -1373,6 +1578,36 @@ export class JobManager {
     return ok;
   }
 
+  /**
+   * How long the video of a page is, for a player that does not say: the page is opened in the app's hidden window (free)
+   * and its stream measured, so that a price can be shown before anything is asked. Throws what a page job throws
+   * (protected, live, a sign-in, no video).
+   */
+  async pageLength(url: string, signal?: AbortSignal): Promise<number> {
+    if (!this.canReadPages()) throw new PageSoundError("unavailable");
+    const s = await this.streamOfPage(url, undefined, signal ?? new AbortController().signal);
+    if (!s.lengthSec) throw new PageSoundError("noVideo");
+    return s.lengthSec;
+  }
+
+  /** Can this app find the stream of a page a browser plays (the desktop app's page reader)? */
+  canReadPages(): boolean {
+    return !!this.ctx.deps.readPage && !!this.ctx.deps.streamLength;
+  }
+
+  /**
+   * What would stop a paid step of about this price right now, before it is even offered as a button: no OpenRouter
+   * key, or the monthly limit (the same two checks every paid step passes in gate()). The card then says so plainly
+   * instead of offering a price that cannot be paid.
+   */
+  async paidBlock(estimateUsd: number): Promise<{ code: "noKey" } | { code: "cap"; capUsd: number; spentUsd: number } | undefined> {
+    if (this.ctx.deps.hasKey && !(await this.ctx.deps.hasKey())) return { code: "noKey" };
+    const cap = this.ctx.capUsd?.() ?? 0;
+    const spent = this.ctx.ledger?.monthUsd() ?? 0;
+    if (cap > 0 && spent + Math.max(0, estimateUsd) > cap) return { code: "cap", capUsd: cap, spentUsd: spent };
+    return undefined;
+  }
+
   /** What a request would do and cost, without doing it: the window shows this before the button is pressed. */
   async precheck(request: {
     path?: string;
@@ -1455,6 +1690,8 @@ export class JobManager {
     if (plan.action === "subs" || plan.action === "auto") return withActive({ ...base, route: "existing" });
     const translating = plan.action === "translate-subs" || plan.action === "translate-auto";
     const route: EstimateRoute = translating ? "translate" : "transcribe";
+    // an ended live stream without a recording: nothing to listen to, whatever length the site reports for it
+    if (meta.noRecording && !translating) throw new YtdlpError("unavailable", "the live stream's recording is not available");
     const length = await this.lengthOf(meta, url, AbortSignal.timeout(60_000), uo);
     if (length && !translating && length > AUDIO_MAX_SEC) throw new DownloadLimitError("duration");
     // a length nobody can tell: the most it can cost (for the longest video Subtitly works on), said as such, never "about 0.00"
@@ -1530,7 +1767,7 @@ export class JobManager {
           }
           job.route = "translate";
           this.step(job, "read", "done", m("detail.onlineTranslate", { lang: found.lang ?? "", source: found.source }));
-          this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(found.cues)));
+          this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(found.cues)), found.cues);
           await this.gate(job, { kind: "translate", ...(found.lang ? { from: found.lang } : {}), where: "online" });
           const cues = await this.translate(job, found.cues, found.lang, deps, signal, hash);
           await deps.cachePut(resultKey, writeSrt(cues));
@@ -1570,7 +1807,7 @@ export class JobManager {
           ? m(rung.action === "translate-sidecar" ? "detail.translateSidecar" : "detail.translateEmbedded", { lang: rung.from })
           : m("detail.translateUnknown");
         this.step(job, "read", "done", detail);
-        this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(source)));
+        this.setEstimate(job, "translate", Math.max(info.durationSec, cueSpanSec(source)), source);
         await this.gate(job, { kind: "translate", ...(rung.from ? { from: rung.from } : {}), where: rung.action === "translate-sidecar" ? "sidecar" : "embedded" });
         const cues = await this.translate(job, source, rung.from, deps, signal, hash);
         await deps.cachePut(resultKey, writeSrt(cues));
@@ -1643,7 +1880,7 @@ export class JobManager {
     /** A second key for the same words (a web page's address): two downloads of one stream are two different files, so the audio's own hash alone would pay twice. */
     mirrorKey?: string,
     /** listenOk false: the caller's yes was for words heard before; listening again (they are gone or unreadable) is asked first. */
-    opts: { listenOk?: boolean } = {},
+    opts: { listenOk?: boolean; /** stretches heard before the whole file was here (the first: where the person is): not sent again */ heard?: HeardBefore[] } = {},
   ): Promise<{ cues: Cue[]; language?: string; early?: Promise<EarlyDone | undefined> }> {
     const asrModel = this.modelNames(job).transcription;
     const wordsKey = await this.cacheKeyFor({ kind: "words", hash, asrModel });
@@ -1658,9 +1895,16 @@ export class JobManager {
     // the listening stops as soon as what it has heard would cost more than the yes covers (the sound it pays for is
     // counted piece by piece; a yes is the most the person agreed to, whatever the file turns out to be)
     // the budget is the most the person said yes to: approvedUsd, never less than the "at most" of the job's estimate
-    const budget = job.approvedUsd === undefined ? undefined : Math.max(job.approvedUsd, maxUsdFor(job.estimateUsd ?? 0));
     const perHour = pricePerHour({ translationModel: this.modelNames(job).translation, transcriptionModel: asrModel, reviewPass: this.ctx.settings().reviewPass });
     const listenPerSec = perHour.listen / 3600;
+    // ...and the yes is for the whole job: what the job has paid before this listening counts against it. That is the
+    // part heard ahead of the stream and its quick translation, also when that part failed half-way after paying for
+    // some of it (a stretch whose price the provider did not report counts at the list price).
+    const yes = this.yesOf(job);
+    // (only the stretch this job heard itself can be on it without a price; kept ones were paid by an earlier job)
+    const own = this.aheads.get(job.id)?.paidBefore ? undefined : opts.heard?.[0];
+    const spentBefore = Math.max(job.costUsd, own ? listenPerSec * Math.max(0, own.endSec - own.startSec) : 0);
+    const budget = yes === undefined ? undefined : yes - spentBefore;
     // the translation after the listening counts too: whether it is needed is only known from the transcript, later
     const translatePerSec = perHour.translate / 3600;
     const limit = new AbortController();
@@ -1712,8 +1956,9 @@ export class JobManager {
             overBudget = true;
             limit.abort();
           }
-          this.step(job, "read", "active", job.partial ? m("detail.firstMinutes", { minutes: Math.max(1, Math.round(job.partial.untilMs / 60_000)) }) : m(job.way === "listen" ? "detail.listenChosen" : "detail.transcribe"), total > 0 ? done / total : undefined);
+          this.step(job, "read", "active", job.partial ? partialDetail(job.partial) : m(job.way === "listen" ? "detail.listenChosen" : "detail.transcribe"), total > 0 ? done / total : undefined);
         },
+        ...(opts.heard ? { heard: opts.heard } : {}),
         ...(early ? { onFirstChunk: (part: FirstPart) => void (earlyDone = this.translateFirstMinutes(job, part, early.videoPath, hash, deps, limit.signal)) } : {}),
       });
     } catch (e) {
@@ -1740,6 +1985,30 @@ export class JobManager {
       });
     }
     return { cues: r.cues, ...(r.language ? { language: r.language } : {}), ...(earlyDone ? { early: earlyDone } : {}) };
+  }
+
+  /** What translating these lines costs, from their own text (estimate.ts translateUsdForText). */
+  private textUsd(job: Job, cues: readonly Cue[]): number {
+    const s = this.ctx.settings();
+    const chars = cues.reduce((n, c) => n + c.text.length, 0);
+    return translateUsdForText(chars, { translationModel: this.modelNames(job).translation, transcriptionModel: s.transcriptionModel, reviewPass: s.reviewPass });
+  }
+
+  /** What a translation may still cost under the job's yes (nothing when no yes was asked: then there is no limit to hold it to). */
+  private translateRoom(job: Job): { maxUsd?: number } {
+    const yes = this.yesOf(job);
+    return yes === undefined ? {} : { maxUsd: Math.max(0, yes * APPROVED_SLACK - job.costUsd) };
+  }
+
+  /** A paid step failed or was stopped after some of its requests were answered: what those cost is on the job and in the month. */
+  private countFailed(job: Job, e: unknown): void {
+    const paid = (e as { paidUsd?: unknown } | null)?.paidUsd;
+    if (typeof paid === "number" && paid > 0) this.addCost(job, paid);
+  }
+
+  /** The most the person said yes to for this job: approvedUsd, never less than the "at most" of the job's estimate. Undefined: no yes was asked. */
+  private yesOf(job: Job): number | undefined {
+    return job.approvedUsd === undefined ? undefined : Math.max(job.approvedUsd, maxUsdFor(job.estimateUsd ?? 0));
   }
 
   /** Where this translation keeps its checkpoint (the story notes and every finished batch): one folder per video, language and model. */
@@ -1771,19 +2040,21 @@ export class JobManager {
         quick: true,
         ...(deps.dropCheckpoint ? { checkpointDir: join(await this.checkpointDirFor(hash, job.lang, model), "early") } : {}),
         resume: !job.force,
+        ...this.translateRoom(job),
         onProgress: () => undefined,
       });
       this.addCost(job, r.costUsd);
       await this.savePartial(job, videoPath, r.cues, part.untilMs);
       return { source, raw: r.rawCues ?? r.cues, untilMs: part.untilMs, ...(r.bible ? { bible: r.bible } : {}) };
-    } catch {
+    } catch (e) {
+      this.countFailed(job, e);
       // the first minutes are an extra: the full translation goes on without them
       return undefined;
     }
   }
 
   /** The partial file: `<video base>.<lang>.srt` holding the first minutes, so the person can start watching. */
-  private async savePartial(job: Job, videoPath: string, cues: Cue[], untilMs: number): Promise<void> {
+  private async savePartial(job: Job, videoPath: string, cues: Cue[], untilMs: number, fromMs = 0): Promise<void> {
     const { deps } = this.ctx;
     const text = `\ufeff${writeSrt(cues)}`;
     const name = `${basename(videoPath, extname(videoPath))}.${job.lang}.srt`;
@@ -1797,8 +2068,8 @@ export class JobManager {
       beside = false;
       await deps.writeText(target, text);
     }
-    job.partial = { path: target, cues: cues.length, untilMs, besideVideo: beside, at: this.now() };
-    this.step(job, "read", "active", m("detail.firstMinutes", { minutes: Math.max(1, Math.round(untilMs / 60_000)) }));
+    job.partial = { path: target, cues: cues.length, untilMs, ...(fromMs > 0 ? { fromMs } : {}), besideVideo: beside, at: this.now() };
+    this.step(job, "read", "active", partialDetail(job.partial));
   }
 
   // ---------------------------------------------------------------- links
@@ -1864,7 +2135,7 @@ export class JobManager {
         source = await deps.url.captions(url, plan.key as string, auto, meta, signal, uo);
         length = cueSpanSec(source);
       }
-      this.setEstimate(job, "translate", length);
+      this.setEstimate(job, "translate", length, source);
       await this.gate(job, { kind: "translate", ...(plan.from ? { from: plan.from } : {}), where: "captions" });
       this.step(job, "read", "active");
       source ??= await deps.url.captions(url, plan.key as string, auto, meta, signal, uo);
@@ -1887,7 +2158,7 @@ export class JobManager {
       let cues = heard.cues;
       if (spokenLang && spokenLang === job.lang) this.step(job, "translate", "skipped", m("detail.sameLanguage", { lang: job.lang }));
       else {
-        this.setEstimate(job, "translate", Math.max(meta.durationSec, cueSpanSec(heard.cues)));
+        this.setEstimate(job, "translate", Math.max(meta.durationSec, cueSpanSec(heard.cues)), heard.cues);
         await this.gate(job, { kind: "listen", where: "heard" });
         cues = await this.translate(job, heard.cues, spokenLang, deps, signal);
       }
@@ -1898,6 +2169,7 @@ export class JobManager {
     // the price, the yes, the key and the monthly limit, all before the download. A length nobody can tell is priced at
     // its most (the longest video Subtitly works on) and said so; the file is measured once it is here, and anything
     // longer than the limit stops before a cent is paid
+    if (meta.noRecording) throw new YtdlpError("unavailable", "the live stream's recording is not available");
     const length = await this.lengthOf(meta, url, signal, uo);
     if (length && length > AUDIO_MAX_SEC) throw new DownloadLimitError("duration");
     // the site says the video is spoken in the subtitle language: listening only, no translation in the price
@@ -1923,6 +2195,7 @@ export class JobManager {
         await this.gate(job, { kind: "listen" });
       }
       const hash = await deps.contentHash(dl.file);
+      this.step(job, "read", "active", m("detail.urlAudio"), 0);
       const { cues: spoken, language } = await this.transcribeWithCache(job, dl.file, hash, deps, signal, undefined, wordsPage);
       this.step(job, "read", "done", m("detail.urlAudio"));
       const spokenLang = normalizeLangCode(language);
@@ -1949,8 +2222,13 @@ export class JobManager {
     const url = job.input.url as string;
     // the same page heard before: reuse it without downloading the audio again (a site may serve the same episode
     // from another server next time, so the audio fingerprint alone could miss and charge twice)
-    const pageKey = job.input.pageUrl ? await this.cacheKeyFor({ kind: "page-result", page: normalizePageUrl(job.input.pageUrl), lang: job.lang, models: this.modelNames(job) }) : undefined;
-    const pageHit = pageKey && !job.force ? await deps.cacheGet(pageKey) : undefined;
+    // (kept by the page's address and the video's length: a site that changes the episode without changing the address)
+    const secs = pageSecs(this.extra.get(job.id)?.videoSec);
+    const pageUrl = job.input.pageUrl;
+    const pageKeyOf = (sec: number | undefined): Promise<string> => this.cacheKeyFor({ kind: "page-result", page: normalizePageUrl(pageUrl as string), ...(sec ? { sec } : {}), lang: job.lang, models: this.modelNames(job) });
+    const pageKey = pageUrl ? await pageKeyOf(secs[0]) : undefined;
+    let pageHit: string | undefined;
+    if (pageUrl && !job.force) for (const sec of secs) pageHit ??= (await deps.cacheGet(await pageKeyOf(sec))) || undefined;
     const pageCached = pageHit ? relayout(parseSubtitles(pageHit, "x.srt"), job.lang) : [];
     if (pageCached.length > 0) {
       job.route = "cached";
@@ -1960,8 +2238,9 @@ export class JobManager {
       return this.saveLink(job, pageCached);
     }
     this.step(job, "find", "done");
-    const wordsPage = job.input.pageUrl ? await this.pageWordsKey(job.input.pageUrl) : undefined;
-    const heard = wordsPage ? await this.cachedPageWords(wordsPage) : undefined;
+    const wordsPage = pageUrl ? await this.pageWordsKey(pageUrl, secs[0]) : undefined;
+    let heard: Awaited<ReturnType<typeof this.cachedPageWords>>;
+    if (pageUrl) for (const sec of secs) heard ??= await this.cachedPageWords(await this.pageWordsKey(pageUrl, sec));
     if (heard) {
       // heard before, then something stopped the job (a failed translation, the app quit): only the translation is left
       job.route = "translate";
@@ -1970,7 +2249,7 @@ export class JobManager {
       let cues = heard.cues;
       if (spokenLang && spokenLang === job.lang) this.step(job, "translate", "skipped", m("detail.sameLanguage", { lang: job.lang }));
       else {
-        this.setEstimate(job, "translate", cueSpanSec(cues));
+        this.setEstimate(job, "translate", cueSpanSec(cues), cues);
         await this.gate(job, { kind: "listen", where: "heard" });
         cues = await this.translate(job, heard.cues, spokenLang, deps, signal);
       }
@@ -1979,14 +2258,107 @@ export class JobManager {
     }
     // the yes (the popup showed its price), the key and the limit before the sound is downloaded
     await this.gate(job, { kind: "listen" });
+    // a stream address always comes from a web page (the extension): the checked path, with the page for the one exception
+    return this.listenToStream(job, { url, headers: this.extra.get(job.id)?.headers, pageUrl: job.input.pageUrl, pageKey, wordsPage }, signal);
+  }
+
+  /**
+   * The sound of a page's stream, from the download to the saved subtitles (the extension's stream jobs and the overlay's
+   * page jobs): fetched through safe-net, measured, priced once more with its real length (the yes must cover it, and the
+   * monthly limit), heard, translated, saved. expectSec: the stream must be about this long, or nothing is paid for it.
+   * firstMinutes: the first minutes are translated and saved while the rest is still being heard (job.partial).
+   */
+  private async listenToStream(
+    job: Job,
+    src: { url: string; headers?: string | undefined; pageUrl?: string | undefined; pageKey?: string | undefined; wordsPage?: string | undefined; expectSec?: number | undefined; firstMinutes?: boolean; /** where the person is in the video */ positionSec?: number | undefined; /** how long the stream says it is */ lengthSec?: number | undefined },
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { deps } = this.ctx;
     this.step(job, "read", "active", m("detail.streamAudio"));
     job.route = "transcribe";
-    // a stream address always comes from a web page (the extension): the checked path, with the page for the one exception
-    const dl = await deps.streamAudio(url, this.extra.get(job.id)?.headers, this.ctx.workDir(), signal, { pageUrl: job.input.pageUrl });
+    // a long video that someone is watching: the minutes they are at are fetched and heard at once, while the whole
+    // stream is still on its way (a film takes minutes to fetch). Only under a yes for a price that was shown (expectSec).
+    const totalSec = src.lengthSec ?? src.expectSec ?? 0;
+    type Fetched = Awaited<ReturnType<EngineDeps["streamAudio"]>>;
+    let wholeFetch: Promise<Fetched> | undefined;
+    let wholeHere = false;
+    const fetchWhole = (): Promise<Fetched> => {
+      if (!wholeFetch) {
+        wholeFetch = deps.streamAudio(src.url, src.headers, this.ctx.workDir(), signal, { pageUrl: src.pageUrl });
+        wholeFetch.then(
+          () => (wholeHere = true),
+          () => (wholeHere = true),
+        );
+      }
+      return wholeFetch;
+    };
+    let aheadRun: Promise<AheadDone | undefined> | undefined;
+    // (it stops with the job, and as soon as the rest of the job fails: nothing more is paid for a job that is over)
+    const stopAhead = new AbortController();
+    const passOn = (): void => stopAhead.abort(signal.reason);
+    if (signal.aborted) passOn();
+    else signal.addEventListener("abort", passOn, { once: true });
+    let before = this.aheads.get(job.id);
+    const canHearAhead = !!src.firstMinutes && !!deps.streamWindow && !!src.expectSec && totalSec >= AHEAD_FROM_SEC;
+    // minutes of this video that an earlier job heard and paid for before it failed: never heard again
+    let kept: { stretches: HeardBefore[]; early?: EarlyDone } | undefined;
+    if (!before && src.firstMinutes && src.pageUrl && !job.force) {
+      kept = await this.cachedAhead(src.pageUrl, job.lang, src.expectSec);
+      const at = Math.max(0, src.positionSec ?? 0);
+      const here = kept?.stretches.find((h) => at >= h.startSec - 5 && at <= h.endSec - 60);
+      if (kept && (here || !canHearAhead)) {
+        // the person is inside what was kept (or no part can be fetched): those minutes are over the video at once
+        const mine = here ?? (kept.stretches[0] as HeardBefore);
+        before = { heard: mine, kept: kept.stretches.filter((h) => h !== mine), costUsd: 0, spentUsd: 0, paidBefore: true, ...(kept.early ? { early: kept.early } : {}) };
+        this.aheads.set(job.id, before);
+        if (before.early) await this.savePartial(job, join(this.ctx.outputDir(), `${safeFileName(job.input.title)}.video`), postProcessCues(before.early.raw, { lang: job.lang }), before.early.untilMs, Math.round(before.heard.startSec * 1000)).catch(() => undefined);
+      }
+    }
+    if (before) aheadRun = Promise.resolve(before);
+    else if (canHearAhead) {
+      // the watched minutes get the connection first: the whole stream starts to come once the first part's sound is
+      // here (or when it is clear there will be no part). Minutes kept from another place in the film are left out of
+      // the new part and handed on with it: the person gets the part where they are now, and nothing is heard twice.
+      let firstFetched: () => void = () => undefined;
+      const fetched = new Promise<void>((r) => (firstFetched = r));
+      const others = kept;
+      const withKept = (done: AheadDone | undefined): AheadDone | undefined => {
+        if (!others) return done;
+        if (!done) return { heard: others.stretches[0] as HeardBefore, kept: others.stretches.slice(1), costUsd: 0, spentUsd: 0, paidBefore: true, ...(others.early ? { early: others.early } : {}) };
+        const early = done.early && others.early ? { ...done.early, source: [...done.early.source, ...others.early.source], raw: [...done.early.raw, ...others.early.raw], untilMs: Math.max(done.early.untilMs, others.early.untilMs) } : (done.early ?? others.early);
+        return { ...done, kept: others.stretches, ...(early ? { early } : {}) };
+      };
+      aheadRun = this.listenAhead(job, src, totalSec, stopAhead.signal, { fetched: firstFetched, wholeHere: () => wholeHere }, others?.stretches ?? []).then(
+        (done) => {
+          const all = withKept(done);
+          if (all) this.aheads.set(job.id, all);
+          return all;
+        },
+        () => {
+          const all = withKept(undefined);
+          if (all) this.aheads.set(job.id, all);
+          return all;
+        },
+      );
+      await Promise.race([fetched, aheadRun]);
+    }
+    let dl: Fetched;
+    try {
+      dl = await fetchWhole();
+    } catch (e) {
+      // the whole stream did not come. What was heard ahead stays (a second look at the page may bring a fresh address);
+      // a part that is still being heard is stopped
+      if (!(e instanceof StreamFetchError)) stopAhead.abort();
+      await aheadRun;
+      signal.removeEventListener("abort", passOn);
+      throw e;
+    }
     try {
       // the length is known now: the price, and the monthly limit once more, before anything is paid for
       const length = await deps.probe(dl.file).then((p) => p.durationSec, () => 0);
       if (length > AUDIO_MAX_SEC) throw new DownloadLimitError("duration");
+      // the sound that came is not the video the person watches (another length): not listened to, nothing paid
+      if (src.expectSec && length > 0 && !lengthFits(length, src.expectSec)) throw new PageSoundError("otherVideo");
       if (length > 0) {
         // the real price: the yes must cover it (the popup's price was worked out before the sound was here), and the limit
         this.setEstimate(job, "transcribe", length);
@@ -2001,21 +2373,303 @@ export class JobManager {
         job.route = "cached";
         this.step(job, "read", "done", m("detail.cached"));
         this.step(job, "translate", "skipped");
-        if (pageKey) await deps.cachePut(pageKey, writeSrt(cached));
+        if (src.pageKey) await deps.cachePut(src.pageKey, writeSrt(cached));
         return this.saveLink(job, cached);
       }
-      const { cues: spoken, language } = await this.transcribeWithCache(job, dl.file, hash, deps, signal, undefined, wordsPage);
+      // the sound is here: from now on it is being listened to (a progress on the step: the overlay's card says
+      // "Listening" from here, "Fetching the sound" before)
+      this.step(job, "read", "active", m("detail.streamAudio"), 0);
+      // a watched page: the first minutes go over the video while the rest is still being heard (the same file name as the result)
+      const ahead = aheadRun ? await aheadRun : undefined;
+      signal.throwIfAborted();
+      const early = src.firstMinutes && !ahead ? { videoPath: join(this.ctx.outputDir(), `${safeFileName(job.input.title)}.video`) } : undefined;
+      // (what was heard ahead is not sent again, and what it cost is part of what the yes covers)
+      const { cues: spoken, language, early: firstMade } = await this.transcribeWithCache(job, dl.file, hash, deps, signal, early, src.wordsPage, ahead ? { heard: [ahead.heard, ...(ahead.kept ?? [])] } : {});
+      const firstDone = ahead ? Promise.resolve(ahead.early) : firstMade;
       this.step(job, "read", "done", m("detail.streamAudio"));
       const spokenLang = normalizeLangCode(language);
       let cues = spoken;
       if (spokenLang && spokenLang === job.lang) this.step(job, "translate", "skipped", m("detail.sameLanguage", { lang: job.lang }));
-      else cues = await this.translate(job, spoken, spokenLang, deps, signal);
+      else cues = await this.translate(job, spoken, spokenLang, deps, signal, src.firstMinutes ? hash : undefined, firstDone);
       await deps.cachePut(resultKey, writeSrt(cues));
-      if (pageKey) await deps.cachePut(pageKey, writeSrt(cues));
+      if (src.pageKey) await deps.cachePut(src.pageKey, writeSrt(cues));
       return this.saveLink(job, cues);
     } finally {
+      stopAhead.abort();
+      signal.removeEventListener("abort", passOn);
+      await aheadRun;
       await dl.cleanup().catch(() => undefined);
     }
+  }
+
+  /**
+   * The minutes a person is watching, before the whole stream is here: a part of the stream from a little before where
+   * they are, heard and translated quickly, and saved as the job's partial (the overlay shows it over the video at
+   * once). The first part is short, so the first lines come soon; while the whole stream is still on its way, or the
+   * heard minutes do not reach far enough ahead of the person, the next part follows where the last one ended. What was
+   * heard is handed on, so the rest of the job neither listens to nor translates those minutes again.
+   * hooks.fetched: the first part's sound is here (the whole stream may have the connection now).
+   */
+  private async listenAhead(
+    job: Job,
+    src: { url: string; headers?: string | undefined; pageUrl?: string | undefined; positionSec?: number | undefined },
+    totalSec: number,
+    signal: AbortSignal,
+    hooks: { fetched(): void; wholeHere(): boolean },
+    /** stretches an earlier job heard: the parts never reach into them */
+    avoid: readonly HeardBefore[] = [],
+  ): Promise<AheadDone | undefined> {
+    const { deps } = this.ctx;
+    if (!deps.streamWindow) return undefined;
+    const startedAt = Date.now();
+    const at = Math.min(Math.max(0, src.positionSec ?? 0), Math.max(0, totalSec - 60));
+    const asrModel = this.modelNames(job).transcription;
+    const listenPerSec = pricePerHour({ translationModel: this.modelNames(job).translation, transcriptionModel: asrModel, reviewPass: this.ctx.settings().reviewPass }).listen / 3600;
+    const yes = this.yesOf(job);
+    const videoPath = join(this.ctx.outputDir(), `${safeFileName(job.input.title)}.video`);
+    let done: AheadDone | undefined;
+    // what is over the video so far: every part's lines, in order
+    let shown: Cue[] = [];
+    let bible: unknown;
+    const renumber = (cues: Cue[], from: number): Cue[] => cues.map((c, i) => ({ ...c, id: from + i + 1 }));
+
+    /** One part: fetched, heard, translated, shown. False: nothing came of it (the parts before it stand). */
+    const part = async (startSec: number, durSec: number, exactStart: boolean): Promise<boolean> => {
+      const win = await (deps.streamWindow as NonNullable<EngineDeps["streamWindow"]>)(src.url, src.headers, this.ctx.workDir(), signal, { pageUrl: src.pageUrl }, { startSec, durSec, ...(exactStart ? { exactStart: true } : {}) });
+      hooks.fetched();
+      try {
+        let paid = 0;
+        let sentSec = 0;
+        let r: TranscribeResult;
+        try {
+          r = await deps.transcribe({
+            path: win.file,
+            model: asrModel,
+            workDir: this.ctx.workDir(),
+            signal,
+            // the yes covers this part too: a piece that would take the job past it is not sent (list price, like the rest)
+            beforeChunk: (sec) => {
+              if (yes !== undefined && job.costUsd + Math.max(paid, listenPerSec * sentSec) + listenPerSec * Math.max(0, sec) > yes * APPROVED_SLACK + 1e-9) return false;
+              sentSec += Math.max(0, sec);
+              return true;
+            },
+            onChunk: (_done, _total, _sec, usd) => void (paid += usd ?? 0),
+          });
+        } catch (e) {
+          // the pieces it did hear were paid for: they are on the job, so the rest of the job has that much less to spend
+          if (paid > 0) this.addCost(job, paid);
+          throw e;
+        }
+        this.addCost(job, r.costUsd);
+        const cost = r.costUsd ?? paid;
+        const shift = Math.round(win.startSec * 1000);
+        const untilMs = Math.round(win.endSec * 1000);
+        const words = r.words.map((w) => ({ ...w, start: w.start + shift, end: w.end + shift }));
+        if (!done) done = { heard: { startSec: win.startSec, endSec: win.endSec, words, ...(r.language ? { language: r.language } : {}) }, costUsd: cost, spentUsd: cost };
+        else {
+          done.heard = { ...done.heard, endSec: win.endSec, words: [...done.heard.words, ...words] };
+          done.costUsd += cost;
+          done.spentUsd += cost;
+        }
+        const source = renumber(firstPartCues(words, { lang: r.language }, untilMs), shown.length);
+        if (source.length === 0 || signal.aborted) return true;
+        const spoken = normalizeLangCode(r.language ?? done.heard.language);
+        try {
+          let lines = source;
+          if (!(spoken && spoken === job.lang)) {
+            const t = await deps.translate({
+              cues: source,
+              from: spoken,
+              to: job.lang,
+              title: job.input.title,
+              model: this.modelNames(job).translation,
+              signal,
+              quick: true,
+              resume: false,
+              // (the quick story notes are made once, with the first part)
+              ...(bible ? { bible } : {}),
+              ...this.translateRoom(job),
+              onProgress: () => undefined,
+            });
+            this.addCost(job, t.costUsd);
+            done.spentUsd += t.costUsd ?? 0;
+            bible ??= t.bible;
+            lines = t.cues;
+            const raw = t.rawCues ?? t.cues;
+            done.early = done.early ? { ...done.early, source: [...done.early.source, ...source], raw: [...done.early.raw, ...raw], untilMs } : { source, raw, untilMs, ...(t.bible ? { bible: t.bible } : {}) };
+          }
+          shown = [...shown, ...lines];
+          await this.savePartial(job, videoPath, shown, untilMs, Math.round(done.heard.startSec * 1000));
+        } catch (e) {
+          // these minutes over the video are an extra: the job goes on without them (what was heard still counts, and so
+          // does what a translation that stopped half-way had paid)
+          this.countFailed(job, e);
+          done.spentUsd = Math.max(done.spentUsd, job.costUsd);
+        }
+        return true;
+      } finally {
+        await win.cleanup().catch(() => undefined);
+      }
+    };
+
+    let first = Math.max(0, at - AHEAD_BACK_SEC);
+    // a kept stretch that holds the start: the part begins exactly where it ends (it ended at a quiet moment)
+    const under = avoid.find((h) => first >= h.startSec && first < h.endSec);
+    if (under) first = under.endSec;
+    // ...and the parts stop where the next kept stretch begins
+    const limit = Math.min(totalSec, ...avoid.filter((h) => h.startSec > first).map((h) => h.startSec));
+    if (limit - first < 20) return undefined;
+    await part(first, Math.min(Math.max(at, first) - first + AHEAD_FIRST_SEC, limit - first), !!under);
+    for (let n = 1; done && n < AHEAD_MAX_PARTS && !signal.aborted; n++) {
+      const reached: number = (done as AheadDone).heard.endSec;
+      if (reached >= totalSec - 30 || reached >= limit - 20) break;
+      // the person keeps watching while this runs
+      const personAt = at + (Date.now() - startedAt) / 1000;
+      if (hooks.wholeHere() && reached - personAt >= AHEAD_KEEP_SEC) break;
+      try {
+        if (!(await part(reached, Math.min(AHEAD_SEC, limit - reached), true))) break;
+      } catch {
+        // a later part did not come: the ones before it stand
+        break;
+      }
+      if ((done as AheadDone).heard.endSec <= reached + 1) break;
+    }
+    return done;
+  }
+
+  // ---------------------------------------------------------------- the overlay: a page the person is watching
+
+  /**
+   * "From the sound" for a video that plays in a browser (the overlay, no extension). The person clicked the price on the
+   * card; the app then opens the page a second time, in its own hidden window (deps.readPage), finds the stream of the
+   * video they watch (by its length) and listens to it like any page stream. The price comes from the length the player
+   * reported, so the yes, the key and the monthly limit are settled before the page is even opened; a stream whose length
+   * does not fit is never listened to, so nothing is paid for an advert, a trailer or another video.
+   */
+  private async runPage(job: Job, signal: AbortSignal): Promise<void> {
+    const { deps } = this.ctx;
+    const page = this.pages.get(job.id);
+    if (!page) throw new NoSourceError();
+    // the same video of the same page made before: free, and the page is not opened at all (another episode under the
+    // same address is another video: its length says so)
+    const secs = pageSecs(page.durationSec);
+    const pageKeyOf = (sec: number | undefined): Promise<string> => this.cacheKeyFor({ kind: "page-result", page: normalizePageUrl(page.url), ...(sec ? { sec } : {}), lang: job.lang, models: this.modelNames(job) });
+    const pageKey = await pageKeyOf(secs[0]);
+    let pageHit: string | undefined;
+    if (!job.force) for (const sec of secs) pageHit ??= (await deps.cacheGet(await pageKeyOf(sec))) || undefined;
+    const pageCached = pageHit ? relayout(parseSubtitles(pageHit, "x.srt"), job.lang) : [];
+    if (pageCached.length > 0) {
+      job.route = "cached";
+      this.step(job, "find", "done");
+      this.step(job, "read", "done", m("detail.cached"));
+      this.step(job, "translate", "skipped");
+      return this.saveLink(job, pageCached);
+    }
+    const wordsPage = await this.pageWordsKey(page.url, secs[0]);
+    let heard: Awaited<ReturnType<typeof this.cachedPageWords>>;
+    for (const sec of secs) heard ??= await this.cachedPageWords(await this.pageWordsKey(page.url, sec));
+    if (heard) {
+      // heard before, then something stopped the job: only the translation is left, the page is not opened again
+      job.route = "translate";
+      this.step(job, "find", "done");
+      this.step(job, "read", "done", m("detail.transcriptReused"));
+      const spokenLang = normalizeLangCode(heard.language);
+      let cues = heard.cues;
+      if (spokenLang && spokenLang === job.lang) this.step(job, "translate", "skipped", m("detail.sameLanguage", { lang: job.lang }));
+      else {
+        this.setEstimate(job, "translate", cueSpanSec(cues), cues);
+        await this.gate(job, { kind: "listen", where: "heard" });
+        cues = await this.translate(job, heard.cues, spokenLang, deps, signal);
+      }
+      await deps.cachePut(pageKey, writeSrt(cues));
+      return this.saveLink(job, cues);
+    }
+    // the price from the length the player reported: the yes, the key and the limit before the page is opened
+    const expectSec = page.durationSec && page.durationSec > 0 ? page.durationSec : undefined;
+    if (expectSec && expectSec > AUDIO_MAX_SEC) throw new DownloadLimitError("duration");
+    if (expectSec) this.setEstimate(job, "transcribe", expectSec);
+    await this.gate(job, { kind: "listen" });
+    if (!deps.readPage || !deps.streamLength) throw new PageSoundError("unavailable");
+
+    try {
+      for (let attempt = 0; ; attempt++) {
+        this.step(job, "find", "active", m(attempt === 0 ? "detail.pageOpen" : "detail.pageAgain"));
+        const stream = await this.streamOfPage(page.url, expectSec, signal);
+        this.step(job, "find", "done", m("detail.pageFound"));
+        try {
+          return await this.listenToStream(job, { url: stream.url, headers: stream.headers, pageUrl: page.url, pageKey, wordsPage, expectSec, firstMinutes: true, positionSec: page.positionSec, lengthSec: stream.lengthSec }, signal);
+        } catch (e) {
+          // the address the page handed out had run out (a token of a minute or two): one more look at the page gives a
+          // fresh one. Only while nothing was paid for the whole video (what was heard ahead of it is kept and not heard
+          // again), and only once.
+          if (!(e instanceof StreamFetchError) || attempt > 0 || signal.aborted || job.costUsd > (this.aheads.get(job.id)?.spentUsd ?? 0) + 1e-9) throw e;
+        }
+      }
+    } catch (e) {
+      // the job did not finish, but minutes of it were heard: they are kept for the next try on this page
+      const heard = this.aheads.get(job.id);
+      if (heard) await deps.cachePut(await this.aheadKey(page.url, secs[0]), JSON.stringify({ stretches: [heard.heard, ...(heard.kept ?? [])], lang: job.lang, ...(heard.early ? { early: heard.early } : {}) })).catch(() => undefined);
+      throw e;
+    } finally {
+      this.aheads.delete(job.id);
+    }
+  }
+
+  /**
+   * The page reader's part: open the page, measure the streams its player loads (best first) and take the one whose
+   * length is the video's. Without a known length the long one is taken (an advert or a trailer is short). When nothing
+   * fits, the error says why, in this order: protected, live, another video, a page that wants a sign-in, a page that
+   * did not open, no video at all.
+   */
+  private async streamOfPage(pageUrl: string, expectSec: number | undefined, signal: AbortSignal): Promise<PageStreamCandidate & { lengthSec?: number }> {
+    const { deps } = this.ctx;
+    const lengths = new Map<string, StreamLength>();
+    const measure = async (c: PageStreamCandidate): Promise<StreamLength> => {
+      try {
+        const sec = await (deps.streamLength as NonNullable<EngineDeps["streamLength"]>)(c.url, c.headers, signal, { pageUrl });
+        return sec && sec > 0 ? sec : "unknown";
+      } catch (e) {
+        if (signal.aborted) throw e;
+        const kind = (e as { name?: string; kind?: string }).name === "UnsupportedHlsError" ? (e as { kind?: string }).kind : undefined;
+        // the stream's server could not be reached at all (the connection dropped): not "a page without a video"
+        if (!kind && unreached(e)) return "unreached";
+        return kind === "live" ? "live" : kind === "protected" ? "drm" : "unreadable";
+      }
+    };
+    let chosen: PageStreamCandidate | undefined;
+    const accept = async (candidates: PageStreamCandidate[]): Promise<number | undefined> => {
+      for (const [i, c] of candidates.slice(0, PAGE_PROBE_MAX).entries()) {
+        if (signal.aborted) return undefined;
+        if (!lengths.has(c.url)) lengths.set(c.url, await measure(c));
+        const sec = lengths.get(c.url);
+        if (typeof sec === "number" && (expectSec ? lengthFits(sec, expectSec) : sec >= PAGE_LONG_SEC)) {
+          chosen = c;
+          return i;
+        }
+      }
+      return undefined;
+    };
+    const reading = await (deps.readPage as NonNullable<EngineDeps["readPage"]>)(pageUrl, { signal, accept });
+    signal.throwIfAborted();
+    if (!chosen && !expectSec) {
+      // no length to go by and no long stream: the longest one that could be measured
+      const measured = reading.candidates.map((c) => ({ c, sec: lengths.get(c.url) })).filter((x): x is { c: PageStreamCandidate; sec: number } => typeof x.sec === "number");
+      chosen = measured.sort((a, b) => b.sec - a.sec)[0]?.c;
+    }
+    if (chosen) {
+      const sec = lengths.get(chosen.url);
+      return { ...chosen, ...(typeof sec === "number" ? { lengthSec: sec } : {}) };
+    }
+    const seen = [...lengths.values()];
+    if (reading.drm || seen.includes("drm")) throw new PageSoundError("drm");
+    if (seen.includes("live")) throw new LiveStreamError();
+    if (seen.some((v) => typeof v === "number")) throw new PageSoundError("otherVideo");
+    // the page showed its streams, but none of them could be reached: the connection, not the page (it can be tried again)
+    if (seen.length > 0 && seen.every((v) => v === "unreached")) throw new StreamFetchError("the page's streams could not be reached");
+    if (reading.problem === "local") throw new PageSoundError("local");
+    if (reading.problem === "blocked") throw new PageSoundError("blocked");
+    if (reading.problem === "failed") throw new PageSoundError("failed");
+    throw new PageSoundError("noVideo");
   }
 
   /** Subtitles the extension already found on the page: translate (unless already in the language) and save. */
@@ -2037,7 +2691,7 @@ export class JobManager {
       this.step(job, "translate", "skipped", m("detail.cached"));
       return this.saveLink(job, cached);
     }
-    this.setEstimate(job, "translate", cueSpanSec(source));
+    this.setEstimate(job, "translate", cueSpanSec(source), source);
     await this.gate(job, { kind: "translate", ...(x?.sourceLang ? { from: x.sourceLang } : {}), where: "page" });
     job.route = "translate";
     const cues = await this.translate(job, source, x?.sourceLang, this.ctx.deps, signal);
@@ -2075,6 +2729,19 @@ export class JobManager {
     // the first minutes were translated while the rest was being heard: those lines are kept, the rest is sent
     const first = early ? await early.catch(() => undefined) : undefined;
     const prefilled = first ? reuseEarly(source, first.source, first.raw, first.untilMs) : undefined;
+    // The text exists now, so its price is known far better than from the film's length. When the person's yes does not
+    // cover it any more (a talkative film, a listening that cost more than its list price), the question comes BEFORE
+    // anything of the translation is paid, with the price of what is left: never a translation that stops half-way.
+    // What was heard is kept, so the yes to that question pays for the translation only.
+    const yes = this.yesOf(job);
+    if (yes !== undefined) {
+      const left = this.textUsd(job, prefilled ? source.filter((c) => !prefilled.has(c.id)) : source);
+      if (job.costUsd + left > yes * APPROVED_SLACK + 1e-9) {
+        job.estimateUsd = left;
+        this.routes.set(job.id, "translate");
+        throw new ConfirmPaidError(left, { kind: "listen", where: "heard" });
+      }
+    }
     // finished batches and the story notes are saved in the job's own folder as they complete: a crash, a cap or a lost
     // connection continues from there without paying again. The folder is removed once the result is saved.
     const checkpointDir = deps.dropCheckpoint ? await this.checkpointDirFor(hash ?? source, job.lang, model) : undefined;
@@ -2093,9 +2760,11 @@ export class JobManager {
         ...(first?.bible && !bible ? { priorBible: first.bible } : {}),
         ...(checkpointDir ? { checkpointDir, resume: !job.force } : {}),
         ...(reuseFrom && !job.force ? { reuseFrom } : {}),
+        ...this.translateRoom(job),
         onProgress: (done, total) => this.step(job, "translate", "active", total > 1 ? m("detail.progress", { done, total }) : undefined, total > 0 ? done / total : undefined),
       });
     } catch (e) {
+      this.countFailed(job, e);
       // the model refused or answered badly: the window offers the fallback model WITH its price, as a new question;
       // the batches already finished stay in the checkpoint and are not paid for again, whichever the person picks
       if (!signal.aborted && model !== FALLBACK_TRANSLATION_MODEL && offersFallback(e) && (job.input.kind === "file" || job.input.kind === "url")) {

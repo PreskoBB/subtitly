@@ -369,6 +369,59 @@ describe.skipIf(!hasFfmpeg)("ffmpeg integration", () => {
     expect((await readdir(work)).filter((f) => f.endsWith(".ogg"))).toEqual([]);
   });
 
+  it("a stretch heard before is not sent again: the media after it is heard first, then the media before it", async () => {
+    const sent: number[] = [];
+    const transcriber: Transcriber = {
+      async transcribe(req): Promise<Transcript> {
+        sent.push((req.audio as Uint8Array).length);
+        return {
+          text: "Hello there.",
+          language: "en",
+          words: [
+            { word: "Hello", start: 1, end: 1.4, speaker: 0 },
+            { word: "there.", start: 1.5, end: 2, speaker: 0 },
+          ],
+          segments: [],
+          usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0.001, audioSeconds: 60 },
+        };
+      },
+    };
+    const work = join(dir, "work-heard");
+    const order: number[] = [];
+    const heard = { startSec: 80, endSec: 120, language: "en", words: [{ text: "Already", start: 90_000, end: 90_500 }, { text: "heard.", start: 90_600, end: 91_000 }] };
+    const res = await transcribeMedia({ mediaPath: fastMedia, transcriber, asrModel: "m", workDir: work, maxChunkSec: 100, heard, onChunk: (c) => order.push(c.chunk.startSec) });
+    // 202 s of media, 80-120 s heard before: what is left is 120-202 and 0-80, each one request, the later part first
+    expect(res.chunks.map((c) => [Math.round(c.startSec), Math.round(c.endSec)])).toEqual([[120, 202], [0, 80]]);
+    expect(sent).toHaveLength(2);
+    expect(res.usage.costUsd).toBeCloseTo(0.002, 9);
+    // the words of all three parts, in the order of the film; nothing of the two requests lands inside the heard stretch
+    expect(res.words.map((w) => w.text)).toEqual(["Hello", "there.", "Already", "heard.", "Hello", "there."]);
+    expect(res.words[2]?.start).toBe(90_000);
+    expect(Math.abs((res.words[4]?.start ?? 0) - 121_000)).toBeLessThan(150);
+    expect(res.language).toBe("en");
+
+    // two stretches (the person watched at 80-120 s, an earlier try had heard 10-40 s): the media right after the first
+    // one listed comes first, then the other gaps in order; nothing inside either stretch is sent
+    sent.length = 0;
+    const earlier = { startSec: 10, endSec: 40, language: "en", words: [{ text: "Earlier.", start: 20_000, end: 20_500 }] };
+    const two = await transcribeMedia({ mediaPath: fastMedia, transcriber, asrModel: "m", workDir: work, maxChunkSec: 100, heard: [heard, earlier] });
+    expect(two.chunks.map((c) => [Math.round(c.startSec), Math.round(c.endSec)])).toEqual([[120, 202], [0, 10], [40, 80]]);
+    expect(sent).toHaveLength(3);
+    expect(two.words.map((w) => w.text)).toEqual(["Hello", "there.", "Earlier.", "Hello", "there.", "Already", "heard.", "Hello", "there."]);
+
+    // heard to the very end: only the part before it is sent; heard all of it: nothing is
+    sent.length = 0;
+    const tail = await transcribeMedia({ mediaPath: fastMedia, transcriber, asrModel: "m", workDir: work, maxChunkSec: 100, heard: { ...heard, startSec: 150, endSec: 202 } });
+    expect(tail.chunks.every((c) => c.endSec <= 150.001)).toBe(true);
+    expect(tail.chunks[0]?.startSec).toBe(0);
+    sent.length = 0;
+    const all = await transcribeMedia({ mediaPath: fastMedia, transcriber, asrModel: "m", workDir: work, heard: { ...heard, startSec: 0, endSec: 202 } });
+    expect(sent).toHaveLength(0);
+    expect(all.words.map((w) => w.text)).toEqual(["Already", "heard."]);
+    const { readdir } = await import("node:fs/promises");
+    expect((await readdir(work)).filter((f) => f.endsWith(".ogg"))).toEqual([]);
+  });
+
   it("transcribeMedia: plan -> parallel ASR (mock) -> merge -> cues, and cleans up the audio", async () => {
     const seen: { startBytes: number; diarize?: boolean; model: string }[] = [];
     const transcriber: Transcriber = {

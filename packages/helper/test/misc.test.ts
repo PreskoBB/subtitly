@@ -203,14 +203,18 @@ describe("errors and the translation fallback", () => {
     expect(home).toEqual({ code: "localAddress", fix: "none" });
     // also when it arrives wrapped (a fetch whose connection was refused)
     expect(classifyError(new StreamFetchError("fetch failed", { cause: new RefusedAddressError("nas.local") })).code).toBe("localAddress");
-    for (const why of ["a live playlist", "a live manifest", "a protected (DRM) manifest", "a segment list"]) {
+    for (const why of ["a live playlist", "a live manifest", "a segment list"]) {
       expect(classifyError(new StreamFetchError(`not a playlist this can read: ${why}`, { cause: new UnsupportedHlsError(why) }))).toEqual({ code: "liveStream", fix: "none" });
+    }
+    // a protected (DRM) stream says so in its own sentence (0.2.8)
+    for (const why of ["a protected (DRM) manifest", "encryption SAMPLE-AES"]) {
+      expect(classifyError(new StreamFetchError(`not a playlist this can read: ${why}`, { cause: new UnsupportedHlsError(why) }))).toEqual({ code: "pageDrm", fix: "none" });
     }
     // any other stream failure stays the stream message, with Try again
     expect(classifyError(new StreamFetchError("the stream answered HTTP 403"))).toEqual({ code: "streamFetch", fix: "retry" });
     for (const lang of UI_LOCALES) {
       const t = stringTable(lang);
-      for (const k of ["error.localAddress.title", "error.localAddress.body", "error.liveStream.title", "error.liveStream.body"]) expect(t[k], `${lang} ${k}`).toBeTruthy();
+      for (const k of ["error.localAddress.title", "error.localAddress.body", "error.liveStream.title", "error.liveStream.body", "error.pageDrm.title", "error.pageDrm.body"]) expect(t[k], `${lang} ${k}`).toBeTruthy();
     }
   });
 
@@ -309,5 +313,39 @@ describe("dropped files", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a test run never lands on the port or the data of the app a person runs", () => {
+  it("without a port and a home of its own, a test process gets another port and another folder", async () => {
+    const { DEFAULT_PORT, TEST_DEFAULT_PORT, isTestRun, resolveDirs, resolvePort } = await import("../src/paths.js");
+    // a person's PC: the app's own port and folder
+    expect(resolvePort({})).toBe(DEFAULT_PORT);
+    expect(resolveDirs({ APPDATA: "C:\\Users\\someone\\AppData\\Roaming" }).home).toBe("C:\\Users\\someone\\AppData\\Roaming\\Subtitly");
+    // a test (SUBTITLY_TEST=1, or anything the test runner started): never those
+    for (const env of [{ SUBTITLY_TEST: "1" }, { VITEST: "true" }]) {
+      expect(isTestRun(env)).toBe(true);
+      expect(resolvePort(env)).toBe(TEST_DEFAULT_PORT);
+      expect(resolveDirs({ ...env, APPDATA: "C:\\Users\\someone\\AppData\\Roaming" }).home).not.toContain("Roaming");
+    }
+    expect(resolvePort({ SUBTITLY_TEST: "1", SUBTITLY_PORT: "5123" })).toBe(5123);
+    expect(TEST_DEFAULT_PORT).not.toBe(DEFAULT_PORT);
+  });
+
+  it("nothing opens on the desktop from a test: Explorer, the browser, VLC and the file picker are only noted", async () => {
+    const { realDesktop, testLaunches } = await import("../src/desktop.js");
+    const { openInBrowser } = await import("../src/browsers.js");
+    const before = testLaunches().length;
+    realDesktop.openExternal("https://example.org/");
+    realDesktop.openFolder("C:\\Windows\\notepad.exe");
+    expect(await realDesktop.pickVideoFile("Choose a video")).toBeUndefined();
+    expect(await realDesktop.resolveDropped("film.mkv", 123)).toBeUndefined();
+    realDesktop.playInVlc("C:\\film.mkv");
+    openInBrowser({ exe: process.execPath, id: "edge" } as never, "edge://extensions");
+    const noted = testLaunches().slice(before).join("\n");
+    expect(noted).toContain("rundll32.exe");
+    expect(noted).toContain("explorer.exe");
+    expect(noted).toContain("the file picker");
+    expect(noted).toContain("edge://extensions");
   });
 });

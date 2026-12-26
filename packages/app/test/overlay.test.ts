@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import type { ReaderEvent, WindowInfo } from "@subtitly/helper";
 import { sourceOf } from "@subtitly/helper";
 import { commandOf, fmtEur, languageName } from "../src/overlay/format.js";
-import { baseFontPx, findPlayerWindow, isFullscreen, overlayBounds, type ScreenLike } from "../src/overlay/placement.js";
+import { baseFontPx, findPlayerWindow, guessPlayerWindow, isFullscreen, overlayBounds, type ScreenLike, tabShows } from "../src/overlay/placement.js";
 import { MediaSessionReader, readerCandidates } from "../src/overlay/reader.js";
-import { guessTitles, normalizeAddress, pageTitleOf, platformOf } from "../src/overlay/title.js";
+import { guessTitles, normalizeAddress, pageTitleOf, platformOf, siteName } from "../src/overlay/title.js";
 import { type OfferFacts, isMuted, muteName, offerRule, withMuted } from "../src/overlay/offer-rules.js";
 
 const win = (o: Partial<WindowInfo>): WindowInfo => ({ hwnd: 1, pid: 1, exe: "chrome.exe", title: "Something - Google Chrome", aumid: "", x: 100, y: 100, w: 1280, h: 800, mon: { x: 0, y: 0, w: 1920, h: 1080 }, dpi: 96, fg: false, min: false, cloaked: false, ...o });
@@ -27,6 +27,20 @@ describe("which window plays it", () => {
     const list = [win({ hwnd: 1, title: "Other", w: 900, h: 600 }), win({ hwnd: 2, title: "Front", fg: true, w: 800, h: 500 }), win({ hwnd: 3, title: "Clip - Google Chrome", min: true }), win({ hwnd: 4, title: "Clip - Google Chrome", w: 120, h: 80 })];
     expect(findPlayerWindow(list, { title: "Clip" }, chrome)?.hwnd).toBe(2);
     expect(findPlayerWindow([win({ exe: "notepad.exe" })], { title: "Clip" }, chrome)).toBeUndefined();
+  });
+  it("a window shows the playing tab when its title holds the start of the media's title; a site that names its media itself does not match", () => {
+    expect(tabShows("A Film (2020) - Some Site — Mozilla Firefox", "A Film (2020) - Some Site")).toBe(true);
+    expect(tabShows("a film (2020) - some site - Google Chrome", "A FILM (2020)")).toBe(true);
+    // an episode's name under the series' tab; an empty title proves nothing
+    expect(tabShows("Some Series - Some Site — Mozilla Firefox", "S1:E5 The Call")).toBe(false);
+    expect(tabShows("Some Series - Some Site", "")).toBe(false);
+  });
+  it("the window to guess the address from: the one in full screen, else the one in front, else the biggest; never another program's", () => {
+    const list = [win({ hwnd: 1, title: "Mail", fg: true }), win({ hwnd: 2, title: "Series", x: 0, y: 0, w: 1920, h: 1080 }), win({ hwnd: 3, exe: "firefox.exe", fg: true })];
+    expect(guessPlayerWindow(list, chrome)?.hwnd).toBe(2);
+    expect(guessPlayerWindow([win({ hwnd: 1, w: 1900, h: 1000 }), win({ hwnd: 2, fg: true, w: 800, h: 600 })], chrome)?.hwnd).toBe(2);
+    expect(guessPlayerWindow([win({ hwnd: 1, w: 900, h: 600 }), win({ hwnd: 2, w: 1200, h: 800 }), win({ hwnd: 3, min: true, fg: true })], chrome)?.hwnd).toBe(2);
+    expect(guessPlayerWindow([win({ exe: "notepad.exe" })], chrome)).toBeUndefined();
   });
   it("knows a window in full screen", () => {
     expect(isFullscreen(win({ x: 0, y: 0, w: 1920, h: 1080 }))).toBe(true);
@@ -82,6 +96,16 @@ describe("what the video is called", () => {
     expect(normalizeAddress("http://localhost:8080/x")).toBe("http://localhost:8080/x");
     expect(normalizeAddress("")).toBeUndefined();
   });
+
+  it("names a page's site for the card: no www, no path, and the end of a very long name (it says whose site it is)", () => {
+    expect(siteName("https://www.example.org/watch/12?t=secret")).toBe("example.org");
+    expect(siteName("http://127.0.0.1:8080/x")).toBe("127.0.0.1");
+    const long = siteName(`https://${"a".repeat(50)}.example.org/`) ?? "";
+    expect(long).toHaveLength(36);
+    expect(long.endsWith(".example.org")).toBe(true);
+    expect(siteName(undefined)).toBeUndefined();
+    expect(siteName("not a page")).toBeUndefined();
+  });
 });
 
 describe("video platforms (no subtitle-site search by title there)", () => {
@@ -90,6 +114,7 @@ describe("video platforms (no subtitle-site search by title there)", () => {
     expect(pageTitleOf("How Bridges Work - YouTube - Google Chrome")).toBe("How Bridges Work - YouTube");
     expect(pageTitleOf("Clip - Profile 1 - Microsoft​ Edge")).toBe("Clip");
     expect(pageTitleOf("Clip - Opera")).toBe("Clip");
+    expect(pageTitleOf("How Bridges Work - YouTube — Mozilla Firefox Private Browsing")).toBe("How Bridges Work - YouTube");
   });
   it("knows a platform by the end of the tab title or by the address", () => {
     expect(platformOf("How Bridges Work - YouTube")).toBe("YouTube");
@@ -98,6 +123,13 @@ describe("video platforms (no subtitle-site search by title there)", () => {
     expect(platformOf("Some clip - Dailymotion")).toBe("Dailymotion");
     expect(platformOf("anything", "https://www.youtube.com/watch?v=1")).toBe("YouTube");
     expect(platformOf("anything", "https://youtu.be/abc")).toBe("YouTube");
+  });
+  it("knows it behind the name of a Firefox profile (0.2.6 offered subtitles on YouTube there)", () => {
+    expect(platformOf(pageTitleOf("How Bridges Work - YouTube — Original profile — Mozilla Firefox"))).toBe("YouTube");
+    expect(platformOf(pageTitleOf("(3) What's his score? - YouTube — Work — Mozilla Firefox"))).toBe("YouTube");
+    expect(platformOf(pageTitleOf("A Film (2020) - Some Site — Original profile — Mozilla Firefox"))).toBeUndefined();
+    expect(platformOf("How to use YouTube | A Blog — Original profile")).toBeUndefined();
+    expect(platformOf("Why I left YouTube - A Blog")).toBeUndefined();
   });
   it("leaves films and series pages alone", () => {
     expect(platformOf("Interstellar (2014) - Watch online")).toBeUndefined();

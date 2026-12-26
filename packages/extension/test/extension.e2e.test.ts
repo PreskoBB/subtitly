@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { type Server, createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { safeExtensionCopy } from "../scripts/safe-copy.mjs";
 import { fileURLToPath } from "node:url";
 import { type BrowserContext, type Page, type Worker, chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -25,7 +26,8 @@ import { needTools } from "./tools.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const repo = join(here, "..", "..", "..");
-const dist = join(repo, "packages", "extension", "dist");
+// (never dist/ itself: the copy cannot reach the Subtitly app a person runs on this PC; see scripts/safe-copy.mjs)
+const dist = safeExtensionCopy(join(repo, "packages", "extension", "dist"));
 const SHOTS = join(repo, "packages", "extension", "screenshots");
 const EDGE = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"].find((p) => existsSync(p));
 const DEV_ID = "jmcpgodnnnipnkncojamkpihbiefkbkb";
@@ -358,7 +360,9 @@ and a second line` })) : bgLines(c.id);
       // while the card is up, the model in the app becomes a far dearer one: the step now costs more than the most the card
       // showed (the yes covers "at most" 1.5 x the price, at least about a cent, so this one-minute page needs a big rise)
       await helper!.settings.update({ translationModel: "google/gemini-3.8-flash" });
-      setLivePrices({ "google/gemini-3.8-flash": 500 });
+      // (dear enough to pass the yes many times over, and still under the monthly limit: since 0.2.11 the price of a
+      // translation whose text is in hand also carries the fixed part of every translation)
+      setLivePrices({ "google/gemini-3.8-flash": 100 });
       await goAhead(popup);
       await popup.waitForSelector("text=This costs more than the price shown before", { timeout: 30_000 });
       expect(translateCalls).toHaveLength(0); // the first yes spent nothing

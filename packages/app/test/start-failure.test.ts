@@ -4,7 +4,7 @@
  * crash.log in its data folder and exits with 1. Hidden: a test run (SUBTITLY_TEST=1) never shows a window or a box.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { type Server, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,4 +51,32 @@ describe.runIf(process.platform === "win32" && !notLaunchable)("a start that fai
       await rm(home, { recursive: true, force: true });
     }
   }, 90_000);
+
+  it("a test run without a data folder or a port of its own does not start at all: it can never land on the app a person runs", async () => {
+    const home = await mkdtemp(join(tmpdir(), "subtitly-startfail-"));
+    const run = (env: Record<string, string | undefined>): Promise<number | null> =>
+      new Promise((resolve) => {
+        const all: NodeJS.ProcessEnv = { ...process.env, SUBTITLY_TEST: "1", SUBTITLY_TEST_NO_KEY: "1", SUBTITLY_NO_ONLINE_SEARCH: "1", SUBTITLY_MEDIA_SESSION_EXE: "none", ...env };
+        for (const k of Object.keys(env)) if (env[k] === undefined) delete all[k];
+        const child = spawn(electronPath as unknown as string, [appDir], { env: all, windowsHide: true, stdio: "ignore" });
+        const t = setTimeout(() => {
+          child.kill();
+          resolve(null);
+        }, 30_000);
+        child.once("exit", (c) => {
+          clearTimeout(t);
+          resolve(c);
+        });
+      });
+    try {
+      // no port of its own (the default would be the real app's), the real app's port itself, no data folder of its own
+      expect(await run({ SUBTITLY_HOME: home, SUBTITLY_PORT: undefined })).toBe(64);
+      expect(await run({ SUBTITLY_HOME: home, SUBTITLY_PORT: "47123" })).toBe(64);
+      expect(await run({ SUBTITLY_HOME: undefined, SUBTITLY_PORT: "47555" })).toBe(64);
+      // nothing was written anywhere: the folder it was given is still empty
+      expect(readdirSync(home)).toEqual([]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

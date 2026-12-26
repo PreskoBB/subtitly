@@ -38,12 +38,13 @@ import {
   transcribeMedia,
 } from "@subtitly/core/node";
 import type { CandidateInfo, EngineDeps, SearchReport, TranslateResult } from "./jobs.js";
-import { NoKeyError, StreamFetchError, WrongLanguageError, offersFallback } from "./errors.js";
+import { budgetedChat } from "./chat-budget.js";
+import { NoKeyError, OverBudgetError, StreamFetchError, WrongLanguageError, offersFallback } from "./errors.js";
 import { presetFor } from "./models.js";
 import { retryScriptIssues } from "./script-retry.js";
 import type { Settings } from "./settings.js";
 import { fetchAudio, fetchCaptions, fetchMeta, measureLength, removeDownload } from "./ytdlp.js";
-import { pageStreamAudio } from "./page-stream.js";
+import { pageStreamAudio, pageStreamLength, pageStreamWindow } from "./page-stream.js";
 import { resolvePort } from "./paths.js";
 import { type NetPolicy, RefusedAddressError, hostOk } from "./safe-net.js";
 
@@ -225,6 +226,8 @@ export interface RealDepsOptions {
   env?: NodeJS.ProcessEnv;
   /** Tests: the name lookup / what counts as private for addresses a web page handed over (safe-net.ts). */
   net?: Omit<NetPolicy, "allowOrigin">;
+  /** The desktop app's page reader (its own hidden window): finds the stream of a page a browser plays. */
+  readPage?: EngineDeps["readPage"];
 }
 
 export function createRealDeps(o: RealDepsOptions): EngineDeps {
@@ -269,6 +272,7 @@ export function createRealDeps(o: RealDepsOptions): EngineDeps {
         signal: p.signal,
         env,
         ...(p.beforeChunk ? { beforeChunk: (chunk: { durationSec: number }) => (p.beforeChunk as (sec: number) => boolean)(chunk.durationSec) } : {}),
+        ...(p.heard ? { heard: p.heard } : {}),
         onChunk: ({ chunk, words, done, total, language, costUsd }) => {
           p.onChunk(done, total, chunk.durationSec, costUsd);
           // the first part of a long film is heard first: its translation can start while the rest is still being heard
@@ -355,10 +359,19 @@ export function createRealDeps(o: RealDepsOptions): EngineDeps {
       if (!key) throw new NoKeyError();
       // new accounts are limited to about 20 calls a minute per model: core's scheduler (inside translateCues) backs off
       // and learns that limit instead of failing; the client hands every 429 straight to it
-      const client = new OpenRouterChatClient({ apiKey: key });
+      // every answer's price is counted, and with maxUsd (what the person's yes still covers) the translation stops
+      // instead of passing it (chat-budget.ts); what was paid is told on every way out (paidUsd on the error)
+      const held = budgetedChat(new OpenRouterChatClient({ apiKey: key }), p.maxUsd);
+      const client = held.client;
       // one model, the one asked for: a failure is the job's error, and the window may OFFER another model with its
       // price (jobs.ts); nothing is ever retried on a pricier model without the person's yes
-      return await done(client, p.model, await run(client, p.model));
+      try {
+        return await done(client, p.model, await run(client, p.model));
+      } catch (e) {
+        const err = held.over() ? new OverBudgetError() : e;
+        if (held.spent() > 0 && err && typeof err === "object") (err as { paidUsd?: number }).paidUsd = held.spent();
+        throw err;
+      }
     },
 
     dropCheckpoint: (dir) => rm(dir, { recursive: true, force: true }),
@@ -383,6 +396,13 @@ export function createRealDeps(o: RealDepsOptions): EngineDeps {
       // a length the site does not give: ffprobe on the media address (through safe-net's relay for a page's address), else size / bitrate
       length: (_url, meta, signal, uo) => measureLength(meta, { env, signal, ...(uo?.page ? { page: true } : {}), net: { ...(o.net ?? {}), selfPorts: [...(o.net?.selfPorts ?? []), resolvePort(env)] } }),
     },
+
+    ...(o.readPage ? { readPage: o.readPage } : {}),
+    // how long a page's stream is: the playlist or manifest says it, a plain file through ffprobe on the relay (page-stream.ts)
+    streamLength: (url, headers, signal, from) => pageStreamLength(url, headers, from.pageUrl, { env, signal, ...(o.net ? { net: o.net } : {}) }),
+
+    // a part of a page's stream, for the minutes someone is watching (page-stream.ts)
+    streamWindow: (url, headers, workDir, signal, from, w) => pageStreamWindow(url, headers, from.pageUrl, workDir, w, { env, signal, ...(o.net ? { net: o.net } : {}) }),
 
     async streamAudio(url, headers, workDir, signal, from) {
       // an address a web page handed over: every layer of safe-net.ts, ffmpeg reads only our local relay (page-stream.ts)

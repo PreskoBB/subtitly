@@ -29,6 +29,8 @@ export interface YtdlpMeta {
   webpageUrl: string;
   /** The site says the video is live or about to start: it has no end to download. (An unknown length alone is NOT live.) */
   live?: boolean;
+  /** A live stream that has ended and whose recording the site does not offer: there is nothing to listen to (BUG-214). */
+  noRecording?: boolean;
   /** The media address yt-dlp chose (sound first), its request headers and protocol: what measures a length the site does not give. */
   mediaUrl?: string;
   mediaHeaders?: Record<string, string>;
@@ -284,6 +286,8 @@ export async function fetchMeta(url: string, o: YtdlpOptions = {}): Promise<Ytdl
     autoCaptions: keys(j.automatic_captions),
     webpageUrl: String(j.webpage_url ?? ""),
     ...(j.is_live === true || LIVE_STATES.has(String(j.live_status ?? "")) ? { live: true } : {}),
+    // an ended live stream with nothing to download (the length the site reports for it is the stream's whole life)
+    ...((j.live_status === "post_live" || j.live_status === "was_live") && (!Array.isArray(j.formats) || j.formats.length === 0) ? { noRecording: true } : {}),
     ...mediaOf(j),
   };
 }

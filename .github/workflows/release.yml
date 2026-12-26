@@ -226,9 +226,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # only what ships: the installer and AppImage artifacts, never windows-evidence (the test screenshots)
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: "{windows-installer,linux-appimage}"
           merge-multiple: true
       - name: The exact FFmpeg source and build configuration of what ships (LGPL), from this repository's deps release
         env:

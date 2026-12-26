@@ -38,6 +38,8 @@ const S = {
   version: boot.version || "",
   builtAt: boot.builtAt || "",
   vlcHotkey: boot.vlcHotkey || "F9",
+  /** the settings are here (start()): nothing is drawn before */
+  ready: false,
   langOpen: false,
   verAll: false,
   home: { file: null, url: "", lang: null, error: "", busy: false, pre: null, preKey: "", confirmAgain: false },
@@ -275,11 +277,16 @@ function shell(r, inner) {
 }
 
 async function render() {
+  // asked for a screen before the settings are here (a click in the tray right after the start): start() draws it in a
+  // moment; without them the setup looks unfinished, and a person who finished it would be sent through it again
+  if (!S.ready) return;
   clearTimers();
   window.scrollTo(0, 0);
   const r = route();
   // the first time the app is opened, the wizard comes first
   if (!S.settings.setupDone && r.name !== "setup" && r.name !== "extension") {
+    // a video was handed over before the setup was finished (a right-click in Explorer): its screen comes when the setup is done
+    if (r.name === "job") S.afterSetup = location.hash;
     location.hash = "#/setup";
     return;
   }
@@ -436,6 +443,20 @@ async function renderHome() {
   await refreshJobs();
   const box = document.getElementById("recent");
   if (box) box.innerHTML = recentRows();
+  // the list follows what happens while this page is open (a film made from VLC or a right-click, a question that was
+  // answered): looked at every few seconds, painted only when something changed
+  let recentShown = box ? recentRows() : "";
+  timers.push(
+    setInterval(async () => {
+      await refreshJobs().catch(() => undefined);
+      const list = document.getElementById("recent");
+      const rows = recentRows();
+      if (list && rows !== recentShown) {
+        recentShown = rows;
+        list.innerHTML = rows;
+      }
+    }, 3000),
+  );
   // running low on credit: said once, on the start screen only
   api("/api/key")
     .then((k) => {
@@ -575,11 +596,13 @@ function askHtml(job) {
   const target = langWord(job.lang);
   let text;
   if (!priced) text = t("error.confirmPaid.body");
+  // the film was listened to already (and that is paid): only the translation is left
+  else if (a.where === "heard") text = t("ask.rest", { cost });
   else if (a.kind === "translate") text = a.from ? tLang("ask.translate", { lang: a.from, target, cost }) : t("ask.translateUnknown", { target, cost });
   else if (a.cappedHours) text = t("ask.capped", { cost, hours: a.cappedHours });
   else text = a.before ? t("ask.listenAgain", { when: whenText(a.before), cost }) : t("ask.listen", { cost });
   if (priced) text = `${text} ${atMostLine(e.estimateUsd, e.maxUsd)}`;
-  const yes = !priced ? t("fix.confirmPlain") : a.kind === "translate" ? t("ask.yesTranslate") : t("ask.yesListen");
+  const yes = !priced ? t("fix.confirmPlain") : a.kind === "translate" || a.where === "heard" ? t("ask.yesTranslate") : t("ask.yesListen");
   return `<div class="confirm" role="alertdialog" aria-label="${esc(text)}"><p>${esc(text)}</p><div class="btnrow"><button class="btn btn-primary" data-act="fix-confirm">${esc(yes)}</button><button class="btn btn-quiet" data-act="ask-no">${esc(t("ways.no"))}</button></div></div>`;
 }
 
@@ -1036,8 +1059,8 @@ function extensionBody(e) {
   const status = e.installed ? (e.browser ? t("ext.seenIn", { browser: e.browser, when: agoText(e.lastSeen) }) : t("ext.seen", { when: agoText(e.lastSeen) })) : t("ext.notSeen");
   const again = e.ask === "never" ? `<button class="btn btn-quiet" data-act="ext-ask">${esc(t("ext.askAgain"))}</button>` : "";
   // the folder a Chromium browser loads it from (Subtitly keeps it up to date): to load it in another browser, or again
-  const folder = e.folder ? `<div class="field" style="margin:0 0 0.9rem"><label>${esc(t("ext.folderLabel"))}</label><code class="path" id="extpath">${esc(e.folder)}</code><span class="btnrow" style="margin-top:0.6rem"><button class="btn btn-quiet" data-act="ext-copy">${icon("copy")}${esc(t("ext.copyFolder"))}</button></span></div>` : "";
-  return `<p class="hint" style="margin:0 0 0.9rem">${esc(status)}</p>${folder}<div class="btnrow"><a class="btn" href="#/extension">${esc(e.installed ? t("ext.anotherBrowser") : t("ext.get"))}</a>${again}</div>`;
+  const folder = e.folder ? `<div class="field extfolder"><label>${esc(t("ext.folderLabel"))}</label><code class="path" id="extpath">${esc(e.folder)}</code><span class="btnrow" style="margin-top:0.6rem"><button class="btn btn-quiet" data-act="ext-copy">${icon("copy")}${esc(t("ext.copyFolder"))}</button></span></div>` : "";
+  return `<p class="hint extstatus">${esc(status)}</p>${folder}<div class="btnrow"><a class="btn" href="#/extension">${esc(e.installed ? t("ext.anotherBrowser") : t("ext.get"))}</a>${again}</div>`;
 }
 
 /**
@@ -1062,7 +1085,7 @@ const overlaySupported = () => /Windows/i.test(navigator.userAgent);
 function nowPlayingHtml(o) {
   const head = `<h2>${esc(t("home.overlay.title"))}</h2>`;
   if (!o.mode) return `${head}<p class="np-line">${esc(t("home.overlay.off"))}</p><div class="btnrow np-buttons"><button class="btn" data-ov="mode-on">${esc(t("home.overlay.turnOn"))}</button></div>`;
-  if (!o.playing) return `${head}<p class="np-line np-quiet">${esc(t("home.overlay.nothing"))}</p><div class="btnrow np-buttons"><button class="btn btn-quiet" data-ov="get">${esc(t("home.overlay.get"))}</button></div>`;
+  if (!o.playing) return `${head}<p class="np-line np-quiet">${esc(t("home.overlay.nothing"))}</p>`;
   const offset = typeof o.offsetMs === "number" && o.offsetMs !== 0 ? `${o.offsetMs > 0 ? "+" : "−"}${Math.abs(o.offsetMs / 1000).toFixed(1)} s` : "";
   const states = {
     new: t("home.overlay.new"),
@@ -1070,11 +1093,14 @@ function nowPlayingHtml(o) {
     searching: t("overlay.searching"),
     confirm: t("home.overlay.confirm", { title: o.matched || "" }),
     paid: t("home.overlay.paid"),
-    working: `${t("offer.working")}…`,
+    // a paid job runs: the real step and how far, and the first minutes once they are over the video
+    working: o.work ? `${t(`overlay.step.${o.work.step || "start"}`)} ${o.work.percent}%${o.work.minutes ? ` ${t(o.work.next ? "overlay.nextMinutes" : "overlay.firstMinutes", { minutes: o.work.minutes })}` : ""}` : `${t("offer.working")}…`,
     showing: t("home.overlay.showing", { n: o.lines ?? 0, source: o.source || "" }),
     hidden: t("home.overlay.hidden"),
-    // after "No" or "Wrong subtitles?": some were found, none of the others fit
-    none: t(o.other ? "overlay.noneOther" : "overlay.none"),
+    // after "No" or "Wrong subtitles?": some were found, none of the others fit. With it, the sound: its price, or why not
+    none: [t(o.other ? "overlay.noneOther" : "overlay.none") + ".", soundLine(o.sound)].filter(Boolean).join(" "),
+    // a paid job did not finish: why, and what helps
+    failed: o.failure ? `${t(`error.${o.failure.code}.title`)}. ${t(`error.${o.failure.code}.body`)}` : t("offer.failed"),
     // the whole message: what works instead (the site's own CC, a browser whose address the app reads)
     platform: t("overlay.platform", { browser: o.playing.app }),
     // not asked by itself because of a rule (Settings), or the card was closed
@@ -1090,6 +1116,18 @@ function nowPlayingHtml(o) {
     buttons.push(b("show", t("tray.overlayShow"), "btn btn-primary"), b("wrong", t("home.overlay.wrong"), "btn btn-quiet"));
   } else if (o.state === "platform") {
     // nothing to click here: the message says what works instead
+  } else if (o.state === "working") {
+    buttons.push(b("stop", t("job.cancel"), "btn btn-quiet"));
+  } else if (o.state === "none" || o.state === "failed") {
+    // "from the sound" one click away, its price on the button; else what unblocks it; and the search once more
+    const snd = o.sound;
+    const fix = o.failure?.fix;
+    if (fix === "settings" || (snd?.state === "blocked" && snd.block === "cap")) buttons.push(b("settings", t("fix.settings"), "btn btn-primary"));
+    else if (fix === "connect" || snd?.state === "blocked") buttons.push(b("settings", t("fix.connect"), "btn btn-primary"));
+    else if (snd?.state === "ready") buttons.push(b("sound", t(o.state === "failed" ? "overlay.tryAgainPrice" : "overlay.soundMake", { price: snd.price }), "btn btn-primary"));
+    else if (snd?.state === "measure") buttons.push(b("measure", t("overlay.soundSeePrice"), "btn btn-primary"));
+    buttons.push(b("get", t("home.overlay.searchAgain"), "btn btn-quiet"));
+    if (o.canAsk) buttons.push(b("card", t("home.overlay.ask"), "btn btn-quiet"));
   } else if (o.canAsk && o.state !== "declined") {
     buttons.push(b("card", t("home.overlay.ask"), "btn btn-primary"));
   } else if (o.state !== "searching" && o.state !== "working" && o.state !== "asking" && o.state !== "confirm" && o.state !== "paid") {
@@ -1099,6 +1137,16 @@ function nowPlayingHtml(o) {
   return `${head}<p class="np-line"><span class="np-app">${esc(o.playing.app)}</span><span class="np-title" title="${esc(o.playing.title)}">${esc(o.playing.title)}</span></p>
     <p class="np-state" role="status">${esc(states[o.state] ?? "")}</p>${warn}
     ${buttons.length ? `<div class="btnrow np-buttons">${buttons.join("")}</div>` : ""}`;
+}
+
+/** "From the sound" in one sentence: what it costs at most, what stops it, or why it cannot be had (the button has the price). */
+function soundLine(snd) {
+  if (!snd) return "";
+  if (snd.state === "ready") return [snd.site ? t("overlay.soundSite", { site: snd.site }) : "", t("price.atMost", { max: snd.max })].filter(Boolean).join(" ");
+  if (snd.state === "blocked") return snd.block === "cap" ? t("overlay.soundCap", { price: snd.price, cap: snd.cap ?? "", left: snd.left ?? "" }) : t("overlay.soundNoKey");
+  if (snd.state === "measure") return t("overlay.soundSeePriceWhy");
+  const why = { noAddress: "overlay.soundNoAddress", noLength: "overlay.soundNoLength", live: "overlay.soundLive", tooLong: "overlay.soundTooLong" }[snd.why];
+  return why ? t(why) : "";
 }
 
 /** Why the card did not come by itself for what plays now (Get subtitles still works). */
@@ -1625,7 +1673,9 @@ async function wizDone() {
   S.settings = await api("/api/settings").catch(() => S.settings);
   S.wiz.started = false;
   S.wiz.step = 0;
-  location.hash = "#/";
+  // the video that was waiting behind the setup, else Home
+  location.hash = S.afterSetup || "#/";
+  S.afterSetup = undefined;
 }
 
 // ---------------------------------------------------------------- get the extension
@@ -1991,6 +2041,7 @@ async function start() {
     $app.innerHTML = `<main class="frame"><p class="hint">${esc(t("app.ownWindowOnly"))}</p></main>`;
     return;
   }
+  S.ready = true;
   render();
 }
 void start();

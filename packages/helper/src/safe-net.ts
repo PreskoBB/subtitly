@@ -121,6 +121,30 @@ export interface NetPolicy {
   isBlocked?: (address: string) => boolean;
 }
 
+/**
+ * A policy for automated tests only (the desktop app reads it from SUBTITLY_TEST_NET, and only in a test run): the
+ * given names resolve to the given addresses, and exactly the listed addresses count as public. So a test site on a
+ * loopback address of its own (127.42.42.1) stands in for the internet, while 127.0.0.1, localhost and the LAN stay
+ * refused as always. Undefined for anything that is not such a description.
+ */
+export function testNetPolicy(json: string | undefined): Omit<NetPolicy, "allowOrigin" | "selfPorts"> | undefined {
+  if (!json) return undefined;
+  try {
+    const v = JSON.parse(json) as { hosts?: Record<string, string>; public?: string[] };
+    const hosts = new Map(Object.entries(v.hosts ?? {}).filter(([k, a]) => typeof a === "string" && isIP(a) !== 0 && !!k).map(([k, a]) => [k.toLowerCase(), a]));
+    const pub = new Set((v.public ?? []).filter((a) => typeof a === "string" && isIP(a) !== 0));
+    return {
+      lookup: async (host) => {
+        const a = hosts.get(host.toLowerCase());
+        return a ? [{ address: a, family: isIP(a) }] : realLookup(host);
+      },
+      isBlocked: (address) => !pub.has(address.replace(/^\[|\]$/g, "")) && ipBlocked(address),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 const DEFAULT_PORT: Record<string, number> = { "http:": 80, "https:": 443 };
 
 /** scheme://host:port with the effective port (80 / 443 when the address says none), IPv6 hosts bracketed. */

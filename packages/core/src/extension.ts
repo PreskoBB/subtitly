@@ -5,7 +5,7 @@
  * search (providers, release names): that runs in the desktop app.
  */
 export { OpenRouterChatClient } from "./translate/openrouter-chat.js";
-export { cleanCues } from "./search/clean.js";
+export { cleanCues, detectLanguage } from "./search/clean.js";
 export { decodeSubtitleBytes } from "./formats/encoding.js";
 export { parseSubtitles } from "./formats/index.js";
 export { translateCues } from "./translate/pipeline.js";

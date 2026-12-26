@@ -4,6 +4,14 @@ import { join } from "node:path";
 
 export const DEFAULT_PORT = 47123;
 
+/**
+ * Automated tests and QA runs happen on a PC that somebody uses, where Subtitly itself may be installed and running.
+ * A test process (SUBTITLY_TEST=1, or anything the test runner started) that names no port and no home of its own must
+ * never end up on the person's: its defaults are a port nothing of theirs listens on and a folder of its own.
+ */
+export const isTestRun = (env: NodeJS.ProcessEnv = process.env): boolean => env.SUBTITLY_TEST === "1" || !!env.VITEST;
+export const TEST_DEFAULT_PORT = 47199;
+
 export interface Dirs {
   /** Small state: token, port, settings.json, jobs.json, key (DPAPI). %APPDATA%\Subtitly unless SUBTITLY_HOME. */
   home: string;
@@ -16,13 +24,13 @@ export interface Dirs {
 export function resolveDirs(env: NodeJS.ProcessEnv = process.env): Dirs {
   // Windows: %APPDATA%\Subtitly. Linux: $XDG_CONFIG_HOME/Subtitly (~/.config/Subtitly), where Electron keeps the app's files too
   const base = env.APPDATA || (process.platform === "win32" ? join(homedir(), "AppData", "Roaming") : env.XDG_CONFIG_HOME || join(homedir(), ".config"));
-  const home = env.SUBTITLY_HOME || join(base, "Subtitly");
+  const home = env.SUBTITLY_HOME || (isTestRun(env) ? join(tmpdir(), "subtitly-test-home") : join(base, "Subtitly"));
   return { home, cache: join(home, "cache"), vlc: join(home, "vlc") };
 }
 
 export function resolvePort(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.SUBTITLY_PORT);
-  return Number.isInteger(n) && n > 0 && n < 65536 ? n : DEFAULT_PORT;
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : isTestRun(env) ? TEST_DEFAULT_PORT : DEFAULT_PORT;
 }
 
 /** Temporary audio and downloads (tens of MB, emptied after each job). SUBTITLY_WORK_DIR, then the setting, then %LOCALAPPDATA%. */

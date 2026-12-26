@@ -38,9 +38,13 @@ The installer needs no administrator rights: it installs for your user only, int
 - **Any browser or player, no extension (Windows 10 and 11):** right-click the tray icon > *Get subtitles for what's
   playing*, or keep *Offer subtitles when a video plays* on (the setup asks; Settings changes it). Subtitly then offers
   subtitles in a small card when a video plays in any browser (Firefox included) or app and, after your click, shows
-  them in its own window over the video. The card comes by itself once per video, for videos of 20 minutes or more
-  (you change the length in Settings), on video sites like YouTube only if you switch that on, and never again for a
-  site or app you answered *Don't offer for …*. It makes nothing before you click.
+  them in its own window over the video. The card comes by itself for videos of 20 minutes or more (you change the
+  length in Settings), on video sites like YouTube only if you switch that on, and never again for a video whose card you
+  closed or a site or app you answered *Don't offer for …*. A card you ignored may come back when you play that video again. It makes nothing before you click.
+  When no subtitles exist for the video, the card offers to make them from the sound, with the price on the button:
+  Subtitly then opens the page a second time in a hidden window of its own, finds the video's stream and listens to it
+  (not for protected videos, live streams or pages behind a sign-in). In a long video the part you are watching gets
+  its subtitles first, within seconds; the rest of the film follows.
 - **A web page, with the optional extension** (Chrome, Edge, Brave, Opera, Vivaldi): the extension finds the video on
   the page and shows the subtitles inside it.
 
@@ -68,13 +72,16 @@ shipped defaults, at OpenRouter's prices of November 2026 (the app reads the cur
 | Make subtitles from the sound, a 45-minute episode (listen + translate) | about $0.20 (about €0.17) |
 | Make subtitles from the sound, a 2-hour film (listen + translate) | about $0.53 (about €0.45) |
 
-The price for your video is shown before anything runs, with the most it can cost; a job never goes past that. A new install starts with a monthly limit of €5, which you can
+The price for your video is shown before anything runs, with the most it can cost; a job never goes past that. When
+a film turns out to have far more to translate than its length suggested, Subtitly asks again, with the price of what
+is left, before it translates. A new install starts with a monthly limit of €5, which you can
 change or remove in Settings.
 
 ## Privacy, in short
 
 Subtitly runs on your computer and has no server or account of its own, and no telemetry. The audio of a video you
-chose to make subtitles from, and subtitle text you translate, go to OpenRouter under your key. The video's title (and a
+chose to make subtitles from, and subtitle text you translate, go to OpenRouter under your key. It never records your
+PC's sound: the audio is always the video's own file or stream. The video's title (and a
 file fingerprint) goes to the subtitle sites when it searches. Update checks go to GitHub. Details: [PRIVACY.md](PRIVACY.md).
 How the app protects its local server, your key and its updates: [SECURITY.md](SECURITY.md).
 

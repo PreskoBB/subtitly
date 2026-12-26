@@ -12,7 +12,7 @@ import { probeMedia } from "@subtitly/core/node";
 import { createRealDeps } from "../src/deps.js";
 import { classifyError } from "../src/errors.js";
 import { type Job, JobManager } from "../src/jobs.js";
-import { planDash, pageStreamAudio } from "../src/page-stream.js";
+import { planDash, pageStreamAudio, pageStreamLength, pageStreamWindow, windowOfPieces } from "../src/page-stream.js";
 import { RefusedAddressError, ipBlocked } from "../src/safe-net.js";
 import { defaultSettings } from "../src/settings.js";
 import { fakeDeps } from "./helpers.js";
@@ -40,6 +40,8 @@ describe.runIf(needTools("page-stream", [[FFMPEG_OK, "ffmpeg"]]))("a page's stre
   const hits: string[] = [];
 
   beforeAll(async () => {
+    // (a fresh checkout has no .tmp yet: BUG-215)
+    await mkdir(resolve(import.meta.dirname, "..", "..", "..", ".tmp"), { recursive: true });
     dir = await mkdtemp(join(resolve(import.meta.dirname, "..", "..", "..", ".tmp"), "page-stream-"));
     const site = join(dir, "site");
     for (const d of ["ts", "fmp4", "dash"]) await mkdir(join(site, d), { recursive: true });
@@ -58,6 +60,11 @@ describe.runIf(needTools("page-stream", [[FFMPEG_OK, "ffmpeg"]]))("a page's stre
       hits.push(path);
       if (path === "/master.m3u8") return void res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end(master);
       if (path === "/redirect-lan") return void res.writeHead(302, { location: "http://192.168.1.50/film.mp4" }).end();
+      // a live playlist (no end), a playlist in a protection this cannot read, a protected manifest
+      if (path === "/live.m3u8") return void res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nfmp4/p000.m4s\n");
+      if (path === "/sample-aes.m3u8") return void res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://key"\n#EXTINF:2,\nfmp4/p000.m4s\n#EXT-X-ENDLIST\n');
+      if (path === "/protected.mpd") return void res.writeHead(200, { "content-type": "application/dash+xml" }).end('<?xml version="1.0"?><MPD type="static" mediaPresentationDuration="PT6S"><Period><AdaptationSet mimeType="audio/mp4"><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011"/><Representation id="a" bandwidth="1"><BaseURL>film.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>');
+      if (path === "/hidden-playlist") return void readFile(join(site, "fmp4", "media.m3u8")).then((b) => res.writeHead(200, { "content-type": "text/plain" }).end(b.toString().replace(/(init\.mp4|p\d+\.m4s)/g, "fmp4/$1")));
       if (path.startsWith("/ts/") && req.headers.referer !== REFERER) return void res.writeHead(404).end("no");
       readFile(join(site, path)).then(
         (body) => {
@@ -120,6 +127,64 @@ describe.runIf(needTools("page-stream", [[FFMPEG_OK, "ffmpeg"]]))("a page's stre
     const d = await audioOf(cdn("/dash/manifest.mpd"));
     expect(d).toBeGreaterThan(5.5);
     expect(d).toBeLessThan(6.6);
+  }, 120_000);
+
+  it("a part of a stream without fetching the rest: only the pieces that hold it, or a seek in a plain file; the answer says where it starts and ends", async () => {
+    expect(ok, "the test media were made").toBe(true);
+    const part = async (path: string, w: { startSec: number; durSec: number }) => {
+      const before = hits.length;
+      const got = await pageStreamWindow(cdn(path), headers, "https://site.example/watch/7", join(dir, "work"), w, { env, signal: AbortSignal.timeout(90_000), net: PUBLIC_NET });
+      try {
+        return { startSec: got.startSec, endSec: got.endSec, fileSec: (await probeMedia(got.file, process.env)).durationSec, asked: hits.slice(before) };
+      } finally {
+        await got.cleanup();
+      }
+    };
+    // 6 s in pieces of 2 s: the half second from 2.5 s is in the second piece, and only that one is fetched
+    for (const [path, piece, others] of [["/master.m3u8", "p001.ts", ["p000.ts", "p002.ts"]], ["/fmp4/media.m3u8", "p001.m4s", ["p000.m4s", "p002.m4s"]]] as const) {
+      const r = await part(path, { startSec: 2.5, durSec: 0.5 });
+      expect(r.asked.some((h) => h.endsWith(piece)), `${path}: ${r.asked.join(" ")}`).toBe(true);
+      for (const o of others) expect(r.asked.some((h) => h.endsWith(o)), `${path} fetched ${o}`).toBe(false);
+      // the file starts where that piece starts (a steady tone has no quiet moment to move the cut to)
+      expect(r.startSec).toBeCloseTo(2, 1);
+      expect(r.endSec - r.startSec).toBeCloseTo(r.fileSec, 1);
+      expect(r.fileSec).toBeGreaterThan(1.7);
+      expect(r.fileSec).toBeLessThan(2.4);
+    }
+    // a part that starts at the stream's start is its first pieces
+    const head = await part("/master.m3u8", { startSec: 0, durSec: 3 });
+    expect(head.startSec).toBe(0);
+    expect(head.fileSec).toBeGreaterThan(3.7);
+    expect(head.asked.some((h) => h.endsWith("p002.ts"))).toBe(false);
+    // a plain file: a seek, exactly the part
+    const file = await part("/film.mp4", { startSec: 2.5, durSec: 1.5 });
+    expect(file.startSec).toBeCloseTo(2.5, 2);
+    expect(file.fileSec).toBeGreaterThan(1.3);
+    expect(file.fileSec).toBeLessThan(1.8);
+    // never from this PC or the home network
+    await expect(pageStreamWindow("http://192.168.1.50/film.m3u8", headers, "https://site.example/watch/7", join(dir, "work"), { startSec: 0, durSec: 5 }, { env, signal: AbortSignal.timeout(10_000), net: PUBLIC_NET })).rejects.toBeInstanceOf(RefusedAddressError);
+  }, 180_000);
+
+  it("how long a stream is, without fetching the film: the playlist or the manifest says it, a plain file through ffprobe on the relay", async () => {
+    expect(ok, "the test media were made").toBe(true);
+    const lengthOf = (url: string): Promise<number | undefined> => pageStreamLength(url, headers, "https://site.example/watch/7", { env, signal: AbortSignal.timeout(60_000), net: PUBLIC_NET });
+    const before = hits.length;
+    for (const path of ["/master.m3u8", "/fmp4/media.m3u8", "/dash/manifest.mpd", "/film.mp4", "/hidden-playlist"]) {
+      const sec = await lengthOf(cdn(path));
+      expect(sec, path).toBeGreaterThan(5.5);
+      expect(sec, path).toBeLessThan(6.6);
+    }
+    // the playlists and the manifest were read, the pieces of the film were not (a plain file: only what ffprobe asks for)
+    const fetched = hits.slice(before);
+    expect(fetched.filter((h) => /\.(ts|m4s)$/.test(h))).toEqual([]);
+    // a live playlist and a protected stream say what they are (the page job's plain sentences come from this)
+    await expect(lengthOf(cdn("/live.m3u8"))).rejects.toMatchObject({ name: "UnsupportedHlsError", kind: "live" });
+    await expect(lengthOf(cdn("/sample-aes.m3u8"))).rejects.toMatchObject({ name: "UnsupportedHlsError", kind: "protected" });
+    await expect(lengthOf(cdn("/protected.mpd"))).rejects.toMatchObject({ name: "UnsupportedHlsError", kind: "protected" });
+    // an address that does not answer as a stream, and one on the local network
+    await expect(lengthOf(cdn("/missing.m3u8"))).rejects.toMatchObject({ name: "StreamFetchError" });
+    await expect(lengthOf("http://192.168.1.50/film.m3u8")).rejects.toBeInstanceOf(RefusedAddressError);
+    await expect(lengthOf(`http://localhost:${port}/film.mp4`)).rejects.toBeInstanceOf(RefusedAddressError);
   }, 120_000);
 
   it("refused BEFORE any connection: a LAN address, a name that resolves to the LAN or to this PC; a redirect to the LAN is refused at that hop", async () => {
@@ -195,11 +260,37 @@ describe("DASH manifests: only the audio, only what can be read", () => {
     const p = planDash(mpd('<AdaptationSet contentType="video"><Representation id="v" bandwidth="900000"/></AdaptationSet><AdaptationSet contentType="audio" mimeType="audio/mp4"><SegmentTemplate initialization="a/$RepresentationID$/init.mp4" media="a/$RepresentationID$/$Number%03d$.m4s" duration="4" timescale="1" startNumber="1"/><Representation id="hi" bandwidth="128000"/><Representation id="lo" bandwidth="64000"/></AdaptationSet>'), "https://cdn.example/x/manifest.mpd");
     expect(p.init).toBe("https://cdn.example/x/a/lo/init.mp4");
     expect(p.pieces).toEqual(["https://cdn.example/x/a/lo/001.m4s", "https://cdn.example/x/a/lo/002.m4s", "https://cdn.example/x/a/lo/003.m4s"]);
+    // where each piece starts in the video: a part of the stream can be fetched without the rest
+    expect(p.starts).toEqual([0, 4, 8]);
+  });
+  it("a timeline says where each piece starts, counted from its first piece", () => {
+    const p = planDash(mpd('<AdaptationSet contentType="audio" mimeType="audio/mp4"><SegmentTemplate initialization="init.mp4" media="$Time$.m4s" timescale="1000"><SegmentTimeline><S t="90000" d="4000" r="1"/><S d="2000"/></SegmentTimeline></SegmentTemplate><Representation id="a" bandwidth="64000"/></AdaptationSet>'), "https://cdn.example/x/manifest.mpd");
+    expect(p.pieces.map((u) => u.replace(/^.*\//, ""))).toEqual(["90000.m4s", "94000.m4s", "98000.m4s"]);
+    expect(p.starts).toEqual([0, 4, 8]);
+  });
+  it("the pieces that hold a part of the video", () => {
+    const starts = [0, 4, 8, 12, 16];
+    expect(windowOfPieces(starts, { startSec: 5, durSec: 6 })).toEqual({ first: 1, count: 2, startSec: 4 });
+    expect(windowOfPieces(starts, { startSec: 0, durSec: 4 })).toEqual({ first: 0, count: 1, startSec: 0 });
+    expect(windowOfPieces(starts, { startSec: 17, durSec: 100 })).toEqual({ first: 4, count: 1, startSec: 16 });
+    expect(windowOfPieces(starts, { startSec: 8, durSec: 0.5 })).toEqual({ first: 2, count: 1, startSec: 8 });
   });
   it("one audio file (BaseURL) is read as a file; live and protected manifests are not read at all", () => {
     expect(planDash(mpd('<AdaptationSet mimeType="audio/mp4"><Representation id="a" bandwidth="1"><BaseURL>audio.m4a</BaseURL></Representation></AdaptationSet>'), "https://cdn.example/m.mpd").file).toBe("https://cdn.example/audio.m4a");
     expect(() => planDash(mpd("<AdaptationSet contentType=\"audio\"/>", 'type="dynamic"'), "https://cdn.example/m.mpd")).toThrow(/live/);
     expect(() => planDash(mpd('<AdaptationSet contentType="audio"><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011"/></AdaptationSet>'), "https://cdn.example/m.mpd")).toThrow(/protected/);
     expect(() => planDash(mpd('<AdaptationSet contentType="video"><Representation id="v"/></AdaptationSet>'), "https://cdn.example/m.mpd")).toThrow(/no audio/);
+  });
+  it("a manifest cannot make its addresses grow without a limit", () => {
+    const plan = (media: string, o: { id?: string; base?: string } = {}) => planDash(mpd(`<AdaptationSet contentType="audio" mimeType="audio/mp4"><BaseURL>${o.base ?? "a/"}</BaseURL><SegmentTemplate media="${media}" duration="4" timescale="1"/><Representation id="${o.id ?? "a"}" bandwidth="64000"/></AdaptationSet>`), "https://cdn.example/x/manifest.mpd");
+    expect(plan("$Number%020d$.m4s").pieces[0]).toBe(`https://cdn.example/x/a/${"1".padStart(20, "0")}.m4s`);
+    expect(() => plan("$Number%0900000000d$.m4s")).toThrow(/too wide/);
+    expect(() => plan("$RepresentationID$".repeat(400), { id: "i".repeat(8000) })).toThrow(/too long/);
+    expect(() => plan("x".repeat(9000))).toThrow(/too long/);
+    expect(() => plan("$Number$.m4s", { base: `${"b".repeat(9000)}/` })).toThrow(/too long/);
+    // a name that looks like a template is not filled in again
+    expect(plan("$RepresentationID$/$Number$$$.m4s", { id: "$Number%0900000000d$" }).pieces[0]).toBe("https://cdn.example/x/a/$Number%0900000000d$/1$.m4s");
+    // a name is put in as it is, also when it holds the signs a replacement gives a meaning
+    expect(plan("$RepresentationID$-$Number$.m4s", { id: "$&amp;" }).pieces[0]).toBe("https://cdn.example/x/a/$&-1.m4s");
   });
 });

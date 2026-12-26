@@ -265,6 +265,32 @@ describe("live or endless links (BUG-294, F4, F10)", () => {
     expect(m.log.audio).toBe(1);
   });
 
+  it("a price question that was answered leaves the list: the finished job stands alone, not next to 'Waiting for your OK'", async () => {
+    const m = await setup({ urlMeta: { durationSec: 1800 } });
+    const asked = await m.run({ url: FILM, source: "window" });
+    expect(asked.error?.code).toBe("confirmPaid");
+    expect(m.jobs.list().map((j) => j.id)).toEqual([asked.id]);
+    // the yes: a new job that repeats the asking one
+    const yes = await m.run({ resendOf: asked.id, lang: asked.lang, source: "window", confirmPaid: true, approvedUsd: asked.error?.maxUsd ?? asked.error?.estimateUsd });
+    expect(yes.state).toBe("done");
+    expect(m.jobs.list().map((j) => j.id)).toEqual([yes.id]);
+    // a "no" (nothing sent), or a resend without a yes, removes nothing
+    const again = await m.run({ url: "https://videos.example/other", source: "window" });
+    const asking = await m.run({ resendOf: again.id, lang: again.lang, source: "window" });
+    expect(asking.error?.code).toBe("confirmPaid");
+    expect(m.jobs.list().map((j) => j.id).sort()).toEqual([yes.id, again.id, asking.id].sort());
+  });
+
+  it("an ended live stream whose recording the site does not offer is 'not available', not 'too long' (BUG-214)", async () => {
+    // what yt-dlp reports for it: no formats, and the stream's whole life as its length
+    const m = await setup({ urlMeta: { durationSec: 121_601_512, noRecording: true } });
+    await expect(m.jobs.precheck({ url: FILM, lang: "bg" })).rejects.toMatchObject({ kind: "unavailable" });
+    const job = await m.run({ url: FILM, source: "window", confirmPaid: true, approvedUsd: capUsd });
+    expect(job.error?.code).toBe("unavailable");
+    expect(m.paidCalls()).toBe(0);
+    expect(m.log.audio).toBe(0);
+  });
+
   it("a length nobody can tell, and the file turns out longer than six hours: stopped before anything is paid", async () => {
     const m = await setup({ urlMeta: { durationSec: 0 }, durationSec: 7 * HOUR });
     const job = await m.run({ url: FILM, source: "window", confirmPaid: true, approvedUsd: capUsd });
@@ -291,7 +317,8 @@ describe("live or endless links (BUG-294, F4, F10)", () => {
     const est = estimateUsd("transcribe", HOUR, MODELS);
     const job = await m.run({ path: VIDEO, source: "window", confirmPaid: true, approvedUsd: maxUsdFor(est) });
     expect(job.error?.code).toBe("overBudget");
-    expect(job.error?.fix).toBe("none");
+    // (what was done is kept, so there is a way on: trying again asks the price of what is left)
+    expect(job.error?.fix).toBe("retry");
     expect(m.log.pieces).toEqual([]);
     expect(m.log.translate).toHaveLength(0);
     expect(m.ledger.monthUsd()).toBe(0);

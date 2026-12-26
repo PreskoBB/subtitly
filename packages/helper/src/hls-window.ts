@@ -14,9 +14,12 @@
 import { createDecipheriv } from "node:crypto";
 
 export class UnsupportedHlsError extends Error {
+  /** live: there is no end to listen to; protected: encrypted so that nobody may read it (DRM); other: a form this does not read. */
+  readonly kind: "live" | "protected" | "other";
   constructor(why: string) {
     super(`not a playlist this can read: ${why}`);
     this.name = "UnsupportedHlsError";
+    this.kind = /\blive\b/.test(why) ? "live" : /protected|encryption/.test(why) ? "protected" : "other";
   }
 }
 

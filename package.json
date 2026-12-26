@@ -1,6 +1,6 @@
 {
   "name": "subtitly",
-  "version": "0.2.6",
+  "version": "0.2.12",
   "private": true,
   "description": "One-click AI subtitles in any language for any video. Monorepo root.",
   "type": "module",

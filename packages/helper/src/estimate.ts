@@ -70,6 +70,19 @@ export function estimateUsd(route: EstimateRoute, durationSec: number, models: M
   return hours * (route === "transcribe" ? p.listen + p.translate : route === "listen" ? p.listen : p.translate);
 }
 
+/**
+ * What translating THIS text costs. The per-hour price of a translation model is for an ordinary film, about 30,000
+ * characters of speech an hour; a talkative film has far more and a quiet one far less, so once the text exists the
+ * price comes from the text. The fixed part is the story notes and each request's own overhead (measured on three
+ * recorded runs: the price this gives was 6 to 9 % above what they cost).
+ */
+export const TRANSLATE_CHARS_PER_HOUR = 30_000;
+export const TRANSLATE_FIXED_HOURS = 0.03;
+export function translateUsdForText(chars: number, models: ModelChoice): number {
+  if (!(chars > 0)) return 0;
+  return pricePerHour(models).translate * (TRANSLATE_FIXED_HOURS + chars / TRANSLATE_CHARS_PER_HOUR);
+}
+
 /** How many hours of video a credit buys: listening plus translating, at the current models. */
 export function hoursOfVideo(creditUsd: number, models: ModelChoice): number {
   const p = pricePerHour(models);

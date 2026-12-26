@@ -68,6 +68,9 @@ describe("who is playing", () => {
     // a paused film that is followed stays followed; a paused one is not picked up anew
     const paused = s({ app: "MSEdge", title: "Clip", status: "paused" });
     expect(chooseSession([paused, chrome], "Chrome", videoKey(paused))?.app).toBe("MSEdge");
+    // nothing asked or shown for the paused one: the video that plays takes its place; alone, it is still followed
+    expect(chooseSession([paused, chrome], "Chrome", videoKey(paused), false, false)?.app).toBe("Chrome");
+    expect(chooseSession([paused], "MSEdge", videoKey(paused), false, false)?.app).toBe("MSEdge");
     expect(chooseSession([paused], "MSEdge")).toBeUndefined();
     // no title: nothing to search for
     expect(chooseSession([s({ title: " " })], "Chrome")).toBeUndefined();

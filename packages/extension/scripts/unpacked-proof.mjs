@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { developerModeOn, inExtension, launch, openPage, targets } from "./cdp-pipe.mjs";
+import { safeExtensionCopy } from "./safe-copy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -27,7 +28,8 @@ if (!exe || !work) {
 const { syncExtensionFolder, readStamp } = await import(pathToFileURL(join(repo, "packages", "helper", "dist", "extension-folder.js")).href);
 const ID = "jmcpgodnnnipnkncojamkpihbiefkbkb";
 const EXT_PAGE = { chrome: "chrome://extensions", edge: "edge://extensions", brave: "brave://extensions", opera: "opera://extensions", operagx: "opera://extensions", vivaldi: "vivaldi://extensions" };
-const dist = join(repo, "packages", "extension", "dist");
+// (a copy that cannot reach the Subtitly app the person runs on this PC: safe-copy.mjs)
+const dist = safeExtensionCopy(join(repo, "packages", "extension", "dist"));
 const log = [];
 const say = (s) => {
   log.push(s);

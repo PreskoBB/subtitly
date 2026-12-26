@@ -7,17 +7,22 @@
  *   3. the free online search by title (the title parsed from what the player reports). A match by title alone is never
  *      shown by itself: the person first sees which film it matched ("Is that what you're watching?"). Never on a video
  *      platform page (YouTube and the like): a film's subtitles would be the wrong ones there;
- *   4. a paid way only when there is one and only after the person saw the price: translating subtitles found in
- *      another language, or (when the app can fetch the media itself, i.e. a link yt-dlp reads) listening to it;
- *   5. else nothing: the person can search elsewhere or open a subtitle file.
- * It never records or captures any audio of the PC: "from the sound" exists only for a link the app downloads itself.
+ *   4. a paid way only after the person saw its price: translating subtitles found in another language, or making them
+ *      FROM THE SOUND. The sound is the video's own stream, fetched by the app: through the link path when yt-dlp reads
+ *      the page, else found by the desktop app's page reader, which opens the page a second time in its own hidden
+ *      window (jobs.ts runPage). Its price comes from the length the player reports, so it can be shown at once, and it
+ *      is one click away wherever the person could end up without subtitles (sound());
+ *   5. else nothing: the person can search elsewhere or open a subtitle file, and the card says why there is no sound.
+ * It never records or captures any audio of the PC: "from the sound" is always the stream the page's player loads.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseSubtitles } from "@subtitly/core";
-import { EUR_PER_USD, estimateUsd, maxUsdFor } from "./estimate.js";
-import type { Job, JobManager } from "./jobs.js";
+import { EUR_PER_USD, estimateUsd, maxUsdFor, translateUsdForText } from "./estimate.js";
+import { type ErrorFix, classifyError } from "./errors.js";
+import { type Job, type JobManager, type Msg, type StepId, lengthFits } from "./jobs.js";
+import { AUDIO_MAX_SEC } from "./ytdlp.js";
 import { type TimedCue, prepareCues } from "./media-session.js";
 import type { Settings } from "./settings.js";
 import type { TitleRequest, TitleResponse } from "./title-search.js";
@@ -39,6 +44,11 @@ export interface OverlayVideo {
   guesses: TitleGuess[];
   /** The page address, when it could be read from the browser's address bar. */
   url?: string;
+  /**
+   * The address is the tab in front, but no window is titled after the video (the site names its media itself, or it
+   * plays in a tab behind). It is used only where it can be checked: what is found there must be as long as what plays.
+   */
+  urlGuess?: boolean;
   durationSec?: number;
   /** The page is on a video platform (from the tab title or the address): no subtitle-site search by title there. */
   platform?: string;
@@ -67,6 +77,11 @@ export interface PaidOption {
   fromLang?: string;
   /** translate of a file found by title: the title it matched, shown with the price ("Found "X (2014)" in English..."). */
   matched?: string;
+  /**
+   * The listening is done and paid; this is the price of the translation that is left (the text turned out to cost more
+   * than the yes still covered). The lines already made stay over the video; a yes finishes the rest.
+   */
+  rest?: boolean;
 }
 
 /** Another file the title search saw, for "Wrong subtitles?". */
@@ -78,8 +93,47 @@ export interface Alternative {
   needsTranslation: boolean;
 }
 
+/** Why a paid job did not finish, for the card: the job's error code (error.<code>.title / .body) and what helps. */
+export interface PaidFailure {
+  code: string;
+  fix: ErrorFix;
+  /** cap: the monthly limit and what is left of it (EUR). */
+  capEur?: number;
+  leftEur?: number;
+}
+
+/** "From the sound" for what plays: its price, what stops it before it starts, or why there is no such way here. */
+export type SoundOffer =
+  | { state: "ready"; option: PaidOption }
+  /** it has a price, but cannot start: no OpenRouter key yet, or the monthly limit has too little left */
+  | { state: "blocked"; option: PaidOption; block: "noKey" | "cap"; capEur?: number; leftEur?: number }
+  /** the player does not say how long the video is: the page is read first (free), then the price is shown */
+  | { state: "measure" }
+  | { state: "no"; why: NoSound };
+
+/**
+ * noAddress: the page's address could not be read (the tab is not in front, or the browser does not show it);
+ * noLength: the player reports no length (a live stream, or a player without a timeline), so there is no price;
+ * live: the site says it is live; tooLong: over the longest video Subtitly listens to; platform: a video site whose
+ * page the link path could not read; unavailable: this build cannot open pages (no desktop app around the helper).
+ */
+export type NoSound = "noAddress" | "noLength" | "live" | "tooLong" | "platform" | "unavailable";
+
+/** How far a paid job is, for the card: which step, how far, and the first minutes once they are ready. */
+export interface PaidProgress {
+  percent: number;
+  step?: StepId;
+  detail?: Msg;
+  /** the step reports how far it is (the sound is fetched and being listened to; batches of a translation) */
+  measured?: boolean;
+  /** The first minutes are translated while the rest is still being heard: shown over the video at once. */
+  partial?: { subs: FoundSubs; untilMs: number; /** where they start, when not at the video's start */ fromMs?: number };
+}
+
 export type FindOutcome =
   | { state: "found"; subs: FoundSubs }
+  /** a paid job that did not finish: the card says why in plain words, and what to do next */
+  | { state: "failed"; failure: PaidFailure }
   /** found by title only: shown only after the person says the matched title is what they watch */
   | { state: "confirm"; matched: string; subs: FoundSubs }
   | { state: "paid"; option: PaidOption }
@@ -94,7 +148,7 @@ export interface OverlayPanel {
 }
 
 export interface MediaSessionDeps {
-  jobs: Pick<JobManager, "precheck" | "create" | "get" | "subscribe">;
+  jobs: Pick<JobManager, "precheck" | "create" | "get" | "subscribe"> & Partial<Pick<JobManager, "cancel" | "canReadPages" | "paidBlock" | "pageLength">>;
   titleSearch?: { find(req: TitleRequest, signal?: AbortSignal): Promise<TitleResponse> };
   settings: () => Settings;
   /** The app's data folder: results and offsets are kept in <home>/overlay. */
@@ -106,7 +160,10 @@ export interface MediaSessionDeps {
 interface Pending {
   /** The way a paid result would be made, kept from find() until the person says yes. */
   cues?: { cues: TimedCue[]; lang?: string; title: string };
+  /** a link yt-dlp reads: its sound through the link path */
   url?: string;
+  /** a page yt-dlp does not read: its sound through the app's page reader (the stream is found in a hidden window) */
+  page?: { url: string; durationSec?: number; positionSec?: number };
   option: PaidOption;
 }
 
@@ -119,6 +176,9 @@ interface TitleRun {
 }
 
 const MAX_REMEMBERED = 300;
+/** a question nobody answered comes back the next time the video starts, until it was ignored this often */
+export const MAX_IGNORED = 3;
+const ANSWERED = -1;
 const HASHED = /^[0-9a-f]{32}$/;
 
 /**
@@ -129,10 +189,21 @@ const HASHED = /^[0-9a-f]{32}$/;
  */
 export class MediaSessionService {
   private offsets: Record<string, number> | undefined;
-  private offered: string[] | undefined;
+  /** per video (as a hash): ANSWERED, or how often its question went by without an answer */
+  private asked: Record<string, number> | undefined;
   private readonly pending = new Map<string, Pending>();
   /** the last title search for each video (in memory only): its candidates, the rejected ones, a match waiting for a yes */
   private readonly titleRuns = new Map<string, TitleRun>();
+  /** the link path's own way to the sound of a video (yt-dlp reads its page), with its price */
+  private readonly linkSound = new Map<string, Pending>();
+  /** videos whose site says they are live: nothing to listen to */
+  private readonly live = new Set<string>();
+  /** videos whose guessed address (the tab in front) turned out to show another video */
+  private readonly wrongTab = new Set<string>();
+  /** how long a video is (seconds), found by reading its page, for players that do not say */
+  private readonly measured = new Map<string, number>();
+  /** the paid job that runs for a video right now (Stop on the card ends it) */
+  private readonly running = new Map<string, string>();
   private salt: Promise<string> | undefined;
   private panelImpl: OverlayPanel | undefined;
 
@@ -224,13 +295,34 @@ export class MediaSessionService {
     return `result-${createHash("sha256").update(`${hash}|${lang}`).digest("hex").slice(0, 32)}.json`;
   }
 
-  /** The videos the card was shown for, as hashes (anything readable an earlier build wrote is dropped). */
-  private async loadOffered(): Promise<string[]> {
-    if (!this.offered) {
-      const raw = await this.readJson<unknown>("offered.json", []);
-      this.offered = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string" && HASHED.test(x)) : [];
+  /**
+   * What became of the question per video, as hashes. Builds up to 0.2.6 kept offered.json: every video the card was
+   * ever SHOWN for, so an ignored card never came back. That list says nothing about an answer, so it is dropped.
+   */
+  private async loadAsked(): Promise<Record<string, number>> {
+    if (!this.asked) {
+      const raw = await this.readJson<unknown>("answered.json", {});
+      const asked: Record<string, number> = {};
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) for (const [k, v] of Object.entries(raw)) if (HASHED.test(k) && typeof v === "number" && Number.isInteger(v)) asked[k] = v;
+      const dir = this.dir();
+      if (dir) await rm(join(dir, "offered.json"), { force: true }).catch(() => undefined);
+      this.asked ??= asked;
     }
-    return this.offered;
+    return this.asked;
+  }
+
+  private async setAsked(key: string, value: (before: number) => number): Promise<void> {
+    const asked = await this.loadAsked();
+    const h = await this.hashed(key);
+    const before = asked[h] ?? 0;
+    const v = value(before);
+    if (v === before) return;
+    // written last: the oldest go first when the list is full
+    delete asked[h];
+    asked[h] = v;
+    const keys = Object.keys(asked);
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_REMEMBERED))) delete asked[k];
+    await this.writeJson("answered.json", asked);
   }
 
   private async loadOffsets(): Promise<Record<string, number>> {
@@ -244,18 +336,20 @@ export class MediaSessionService {
 
   // ---------------------------------------------------------------------------------------------- remembered things
 
-  /** Was this video offered already (the bubble asks once per video, ever)? */
-  async wasOffered(key: string): Promise<boolean> {
-    return (await this.loadOffered()).includes(await this.hashed(key));
+  /** May the card ask about this video by itself: not once the person answered it, nor after it was ignored a few times. */
+  async mayAsk(key: string): Promise<boolean> {
+    const n = (await this.loadAsked())[await this.hashed(key)] ?? 0;
+    return n !== ANSWERED && n < MAX_IGNORED;
   }
 
-  async markOffered(key: string): Promise<void> {
-    const list = await this.loadOffered();
-    const h = await this.hashed(key);
-    if (list.includes(h)) return;
-    list.push(h);
-    while (list.length > MAX_REMEMBERED) list.shift();
-    await this.writeJson("offered.json", list);
+  /** The person answered (asked for subtitles, or closed the card): not asked again for this video. */
+  async markAnswered(key: string): Promise<void> {
+    await this.setAsked(key, () => ANSWERED);
+  }
+
+  /** The card went by without an answer: it may come back the next time the video starts (see MAX_IGNORED). */
+  async markIgnored(key: string): Promise<void> {
+    await this.setAsked(key, (n) => (n === ANSWERED ? n : n + 1));
   }
 
   /** The person's earlier/later nudge for this video (ms, positive = later), remembered per video. */
@@ -315,12 +409,19 @@ export class MediaSessionService {
     }
 
     let paid: Pending | undefined;
+    this.wrongTab.delete(v.key);
     // the page's own subtitles through the link path (free when the page has them in this language)
     if (v.url && /^https?:\/\//i.test(v.url)) {
       onStep?.("page");
       try {
         const pre = await this.d.jobs.precheck({ url: v.url, lang });
-        if (pre.route === "existing" || pre.route === "cached") {
+        // a guessed address counts only when the video the link path sees there is as long as what plays
+        const fits = !v.urlGuess || (!!pre.durationSec && !!v.durationSec && lengthFits(pre.durationSec, v.durationSec));
+        if (!fits) {
+          // a video site's page in front, and another video on it: what plays is in a tab behind
+          this.wrongTab.add(v.key);
+          this.log("the tab in front shows another video than the one that plays");
+        } else if (pre.route === "existing" || pre.route === "cached") {
           const subs = (await this.runJob({ url: v.url, lang, source: "overlay", title: v.rawTitle }, "page", signal)).subs;
           if (subs) {
             await this.remember(v.key, subs);
@@ -328,9 +429,13 @@ export class MediaSessionService {
           }
         } else if (pre.estimateUsd > 0) {
           paid = { url: v.url, option: this.option(pre.route, pre.estimateUsd) };
+          // listening through the link path: also the "from the sound" way of every later card for this video
+          if (pre.route === "transcribe") this.linkSound.set(v.key, paid);
         }
       } catch (e) {
-        // not a page the link path can read (most streaming sites): the title search goes on
+        // not a page the link path can read (most streaming sites): the title search goes on, and the sound is found
+        // by the page reader instead (sound())
+        if ((e as { name?: string }).name === "LiveStreamError") this.live.add(v.key);
         this.log(`the link path cannot use this page (${errorKind(e)})`);
       }
     }
@@ -373,7 +478,8 @@ export class MediaSessionService {
         }
         // found in another language: translating it is the cheapest paid way (the price card names the matched title)
         const durationSec = v.durationSec ?? Math.round((cues.at(-1)?.end ?? 0) / 1000);
-        const usd = estimateUsd("translate", durationSec, this.models());
+        // (the text is here: when it costs more than the film's length suggests, its own price is the one shown)
+        const usd = Math.max(estimateUsd("translate", durationSec, this.models()), translateUsdForText(cues.reduce((n, x) => n + x.text.length, 0), this.models()));
         if (!paid || usd <= paid.option.estimateUsd) paid = { cues: { cues, lang: c.lang, title: v.rawTitle }, option: { ...this.option("translate", usd, c.lang), matched } };
         break;
       }
@@ -383,7 +489,91 @@ export class MediaSessionService {
       this.pending.set(v.key, paid);
       return { state: "paid", option: paid.option };
     }
+    // no free subtitles and nothing to translate: the card offers the sound with its price (sound()), or says why not
     return { state: "none" };
+  }
+
+  // ---------------------------------------------------------------------------------------------- from the sound
+
+  /**
+   * "From the sound" for this video: about what it costs and the most it can cost, from the length the player reports,
+   * before any page is opened. Blocked: it would not get past the key or the monthly limit, so the card says that
+   * instead of offering a price that cannot be paid. No: there is no way to the sound here, and why.
+   */
+  async sound(v: OverlayVideo): Promise<SoundOffer> {
+    let option = this.linkSound.get(v.key)?.option;
+    if (!option) {
+      if (this.live.has(v.key)) return { state: "no", why: "live" };
+      if (!v.url || !/^https?:\/\//i.test(v.url)) return { state: "no", why: "noAddress" };
+      // a guessed address: the page reader takes only a stream as long as what plays, so the length must be known
+      if (v.urlGuess && (this.wrongTab.has(v.key) || !(v.durationSec && v.durationSec > 0))) return { state: "no", why: "noAddress" };
+      if (v.platform) return { state: "no", why: "platform" };
+      if (!this.d.jobs.canReadPages?.()) return { state: "no", why: "unavailable" };
+      const sec = this.lengthOf(v);
+      // the player does not say how long it is: the page can (measureSound), and then there is a price to show
+      if (!sec) return this.d.jobs.pageLength ? { state: "measure" } : { state: "no", why: "noLength" };
+      if (sec > AUDIO_MAX_SEC) return { state: "no", why: "tooLong" };
+      option = this.option("transcribe", estimateUsd("transcribe", sec, this.models()));
+    }
+    const block = await this.d.jobs.paidBlock?.(option.estimateUsd);
+    if (block?.code === "noKey") return { state: "blocked", option, block: "noKey" };
+    if (block?.code === "cap") return { state: "blocked", option, block: "cap", capEur: eur(block.capUsd), leftEur: eur(Math.max(0, block.capUsd - block.spentUsd)) };
+    return { state: "ready", option };
+  }
+
+  /** How long the video is: what the player says, else what its page said when it was read for that. */
+  private lengthOf(v: OverlayVideo): number | undefined {
+    const sec = v.durationSec && v.durationSec > 0 ? v.durationSec : this.measured.get(v.key);
+    return sec && sec > 0 ? sec : undefined;
+  }
+
+  /**
+   * A player that does not say how long its video is: the page is opened in the app's hidden window (free, nothing is
+   * listened to) and its stream measured. After it sound() has a price to show; the person then clicks that price.
+   */
+  async measureSound(v: OverlayVideo, signal?: AbortSignal): Promise<FindOutcome> {
+    if (!v.url || !this.d.jobs.pageLength) return { state: "none" };
+    try {
+      const sec = await this.d.jobs.pageLength(v.url, signal);
+      this.measured.set(v.key, sec);
+      this.log("the page said how long the video is");
+      return { state: "none" };
+    } catch (e) {
+      if (signal?.aborted) return { state: "none" };
+      const err = classifyError(e);
+      this.log(`the page did not say how long the video is (${err.code})`);
+      if (err.code === "liveStream") this.live.add(v.key);
+      return { state: "failed", failure: { code: err.code, fix: err.fix } };
+    }
+  }
+
+  /** How the sound of this video is fetched: the link path when it reads the page, else the page reader. */
+  private soundWay(v: OverlayVideo, option: PaidOption, positionSec?: number): Pending | undefined {
+    const link = this.linkSound.get(v.key);
+    if (link) return link;
+    if (!v.url) return undefined;
+    const sec = this.lengthOf(v);
+    return { page: { url: v.url, ...(sec ? { durationSec: sec } : {}), ...(positionSec && positionSec > 0 ? { positionSec } : {}) }, option };
+  }
+
+  /**
+   * The person clicked the price of "from the sound" (on any card, the Home page or the tray): make them. The yes is
+   * for the most it can come to; the first minutes are handed to `on` while the rest is still being made.
+   */
+  async makeSound(v: OverlayVideo, on?: (p: PaidProgress) => void, positionSec?: number): Promise<FindOutcome> {
+    const offer = await this.sound(v);
+    if (offer.state === "no" || offer.state === "measure") return { state: "none" };
+    if (offer.state === "blocked") return { state: "failed", failure: { code: offer.block, fix: offer.block === "cap" ? "settings" : "connect", ...(offer.capEur !== undefined ? { capEur: offer.capEur } : {}), ...(offer.leftEur !== undefined ? { leftEur: offer.leftEur } : {}) } };
+    const way = this.soundWay(v, offer.option, positionSec);
+    if (!way) return { state: "none" };
+    this.pending.set(v.key, way);
+    return this.makePaid(v, on);
+  }
+
+  /** Stop the paid job that runs for this video (the card's Stop): what was already heard stays paid, nothing more is. */
+  stopPaid(v: OverlayVideo): void {
+    const id = this.running.get(v.key);
+    if (id) this.d.jobs.cancel?.(id);
   }
 
   /** "Yes, show": the title match the person confirmed is shown, and remembered for this video. */
@@ -456,21 +646,34 @@ export class MediaSessionService {
    * price the person saw (approvedUsd): when the step turns out dearer the job stops before paying, and the card asks
    * again with the new price.
    */
-  async makePaid(v: OverlayVideo, onProgress?: (percent: number) => void, signal?: AbortSignal): Promise<FindOutcome> {
+  async makePaid(v: OverlayVideo, on?: (p: PaidProgress) => void): Promise<FindOutcome> {
     const p = this.pending.get(v.key);
     if (!p) return { state: "none" };
     const lang = this.lang();
     // the yes is for the most it can come to (BUG-213): the card showed "about X, at most Y"
     const approvedUsd = p.option.maxUsd ?? p.option.estimateUsd;
+    const common = { lang, source: "overlay" as const, confirmPaid: true, approvedUsd };
     let r: JobRun = {};
-    if (p.cues) r = await this.runJob({ cues: p.cues.cues.map((c, i) => ({ id: i + 1, ...c })), ...(p.cues.lang ? { sourceLang: p.cues.lang } : {}), title: p.cues.title, lang, source: "overlay", confirmPaid: true, approvedUsd }, "made", signal, onProgress);
-    else if (p.url) r = await this.runJob({ url: p.url, lang, source: "overlay", confirmPaid: true, approvedUsd, title: v.rawTitle }, "made", signal, onProgress);
+    const started = (id: string): void => void this.running.set(v.key, id);
+    try {
+      if (p.cues) r = await this.runJob({ cues: p.cues.cues.map((c, i) => ({ id: i + 1, ...c })), ...(p.cues.lang ? { sourceLang: p.cues.lang } : {}), title: p.cues.title, ...common }, "made", undefined, on, started);
+      else if (p.url) r = await this.runJob({ url: p.url, title: v.rawTitle, ...common }, "made", undefined, on, started);
+      else if (p.page) r = await this.runJob({ url: p.page.url, pageSound: { ...(p.page.durationSec ? { durationSec: p.page.durationSec } : {}), ...(p.page.positionSec ? { positionSec: p.page.positionSec } : {}) }, title: v.rawTitle, ...common }, "made", undefined, on, started);
+    } finally {
+      this.running.delete(v.key);
+    }
+    if (r.error === "confirmPaid" && typeof r.estimateUsd === "number" && r.heard && r.estimateUsd > 0) {
+      // the film was heard, and the translation of its text costs more than the yes still covered: nothing of it was
+      // paid; the person is asked for what is left (the words are kept, so a yes pays for the translation only)
+      p.option = { ...this.option("translate", r.estimateUsd), rest: true };
+      return { state: "paid", option: p.option };
+    }
     if (r.error === "confirmPaid" && typeof r.estimateUsd === "number" && r.estimateUsd > approvedUsd) {
       // dearer than what the person approved: nothing was paid; ask again with the new price
       p.option = { ...p.option, ...this.option(p.option.route, r.estimateUsd, p.option.fromLang) };
       return { state: "paid", option: p.option };
     }
-    if (!r.subs) return { state: "none" };
+    if (!r.subs) return r.failure ? { state: "failed", failure: r.failure } : { state: "none" };
     this.pending.delete(v.key);
     await this.remember(v.key, r.subs);
     return { state: "found", subs: r.subs };
@@ -486,32 +689,58 @@ export class MediaSessionService {
     return { state: "found", subs };
   }
 
-  /** Run one job to the end and read the subtitles it saved (subs undefined when it failed or was stopped). */
-  private runJob(req: Parameters<JobManager["create"]>[0], kind: FoundSubs["kind"], signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<JobRun> {
+  /**
+   * Run one job to the end and read the subtitles it saved (subs undefined when it failed or was stopped). `on` hears
+   * how far it is, and gets the first minutes as soon as the job has saved them (job.partial).
+   */
+  private runJob(req: Parameters<JobManager["create"]>[0], kind: FoundSubs["kind"], signal?: AbortSignal, on?: (p: PaidProgress) => void, started?: (id: string) => void): Promise<JobRun> {
     const job = this.d.jobs.create(req);
+    started?.(job.id);
+    const read = this.d.readText ?? ((p: string) => readFile(p, "utf8"));
+    const subsOf = (j: Job, cues: TimedCue[]): FoundSubs => ({ cues, kind, name: kind === "page" ? hostOf(j.input.url) : j.output?.onlineSource?.name ?? "Subtitly", lang: j.lang, timing: kind === "made" || kind === "page" ? "exact" : "uncertain" });
     return new Promise((resolve) => {
       let done = false;
+      let partialAt = 0;
       const finish = async (j: Job): Promise<void> => {
         if (done) return;
         done = true;
         unsubscribe();
         if (j.state !== "done" || !j.output?.path) {
           this.log(`job ${j.id} ended ${j.state}${j.error ? ` (${j.error.code})` : ""}`);
-          resolve({ ...(j.error?.code ? { error: j.error.code } : {}), ...(typeof j.estimateUsd === "number" ? { estimateUsd: j.estimateUsd } : {}) });
+          const e = j.error;
+          resolve({
+            ...(e?.code ? { error: e.code } : {}),
+            ...(typeof j.estimateUsd === "number" ? { estimateUsd: j.estimateUsd } : {}),
+            ...(e?.code === "confirmPaid" && e.ask?.where === "heard" ? { heard: true } : {}),
+            ...(e && e.code !== "confirmPaid" ? { failure: { code: e.code, fix: e.fix, ...(e.capUsd !== undefined ? { capEur: eur(e.capUsd), leftEur: eur(Math.max(0, e.capUsd - (e.spentUsd ?? e.capUsd))) } : {}) } } : {}),
+          });
           return;
         }
         try {
-          const text = await (this.d.readText ?? ((p: string) => readFile(p, "utf8")))(j.output.path);
-          const cues = prepareCues(parseSubtitles(text, j.output.path));
-          resolve(cues.length ? { subs: { cues, kind, name: kind === "page" ? hostOf(j.input.url) : j.output.onlineSource?.name ?? "Subtitly", lang: j.lang, timing: kind === "made" || kind === "page" ? "exact" : "uncertain" } } : {});
+          const cues = prepareCues(parseSubtitles(await read(j.output.path), j.output.path));
+          resolve(cues.length ? { subs: subsOf(j, cues) } : {});
         } catch {
           resolve({});
         }
       };
       const unsubscribe = this.d.jobs.subscribe((j) => {
         if (j.id !== job.id) return;
-        onProgress?.(overallPercent(j));
-        if (j.state === "done" || j.state === "error" || j.state === "cancelled") void finish(j);
+        if (j.state === "done" || j.state === "error" || j.state === "cancelled") return void finish(j);
+        const active = j.steps.find((x) => x.state === "active");
+        const percent = overallPercent(j);
+        on?.({ percent, ...(active ? { step: active.id, ...(active.detail ? { detail: active.detail } : {}), ...(active.progress !== undefined ? { measured: true } : {}) } : {}) });
+        // the first minutes were saved while the rest is still being heard: over the video at once
+        const part = j.partial;
+        if (part && part.at !== partialAt) {
+          partialAt = part.at;
+          void read(part.path).then(
+            (text) => {
+              const cues = prepareCues(parseSubtitles(text, part.path));
+              if (!done && cues.length) on?.({ percent: overallPercent(j), partial: { subs: subsOf(j, cues), untilMs: part.untilMs, ...(part.fromMs ? { fromMs: part.fromMs } : {}) } });
+            },
+            () => undefined,
+          );
+        }
       });
       signal?.addEventListener("abort", () => {
         if (!done) {
@@ -526,11 +755,17 @@ export class MediaSessionService {
   }
 }
 
+const eur = (usd: number): number => Math.round(usd * EUR_PER_USD * 100) / 100;
+
 interface JobRun {
   subs?: FoundSubs;
+  /** why the job did not finish (not for confirmPaid: that is a new price, asked again) */
+  failure?: PaidFailure;
   /** the job's error code when it did not finish (confirmPaid: the step costs more than the price that was approved) */
   error?: string;
   estimateUsd?: number;
+  /** confirmPaid for words that were heard already: only the translation is left */
+  heard?: boolean;
 }
 
 /** "Interstellar (2014)", "Mr. Robot S2E8": what the title search matched, from its identity, else the file's name. */

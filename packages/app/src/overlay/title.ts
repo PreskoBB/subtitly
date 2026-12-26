@@ -24,6 +24,17 @@ export function normalizeAddress(raw: string | undefined): string | undefined {
   }
 }
 
+/** A page's site as a person knows it ("example.com"), short enough for the card: its end says whose it is, so that stays. */
+export function siteName(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    return host.length > 36 ? `…${host.slice(-35)}` : host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The page name a browser shows for a page it plays, without the bits the browser or the site add. */
 function cleanSessionTitle(title: string): string {
   return title
@@ -73,7 +84,7 @@ const PLATFORMS: Array<{ name: string; title: RegExp; host: RegExp }> = [
 /** "Video - YouTube — Mozilla Firefox" -> "Video - YouTube": a browser window's title without the browser's own name. */
 export function pageTitleOf(windowTitle: string): string {
   return windowTitle
-    .replace(/\s+[-–—]\s+(Google Chrome|Chromium|Mozilla Firefox|Firefox|Opera|Brave|Vivaldi|Yandex|Arc)\s*$/i, "")
+    .replace(/\s+[-–—]\s+(Google Chrome|Chromium|(Mozilla )?Firefox( Private Browsing| Developer Edition| Nightly)?|Opera|Brave|Vivaldi|Yandex|Arc)\s*$/i, "")
     .replace(/(\s+[-–—]\s+[^-–—]*)?\s+[-–—]\s+Microsoft​?\s*Edge\s*$/i, "")
     .trim();
 }
@@ -94,5 +105,11 @@ export function platformOf(pageTitle: string | undefined, address?: string): str
     if (t.includes(" ") && (p.title.test(tail) || p.title.test(t)) && tail !== t) return p.name;
     if (p.name === "X" && p.title.test(t)) return p.name;
   }
+  // Firefox with more than one profile puts the profile's name after the page's: "Title - YouTube — Original profile"
+  // (— Mozilla Firefox). The site is then the part before the last, and only when that part is the site's whole name
+  // ("How to use YouTube | Blog" is a blog).
+  const parts = t.split(/\s+[-–—|·•]\s+/);
+  const before = parts.length >= 3 ? (parts[parts.length - 2] ?? "").toLowerCase() : "";
+  if (before) for (const p of PLATFORMS) if (p.name !== "X" && (before === p.name.toLowerCase() || (p.name === "YouTube" && before === "youtube music"))) return p.name;
   return undefined;
 }
