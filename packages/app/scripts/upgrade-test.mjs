@@ -45,7 +45,7 @@ let oldDir = join(programs, "@subtitlyapp");
 const home = join(process.env.APPDATA, "Subtitly");
 const vlcDir = join(process.env.APPDATA, "vlc");
 const scratch = join(process.env.RUNNER_TEMP ?? process.env.TEMP, "subtitly-upgrade");
-const env = (port) => ({ ...process.env, SUBTITLY_TEST: "1", SUBTITLY_PORT: String(port), SUBTITLY_NO_ONLINE_SEARCH: "1", SUBTITLY_TEST_NO_KEY: "1" });
+const env = (port) => ({ ...process.env, SUBTITLY_TEST: "1", SUBTITLY_DISPOSABLE_MACHINE: "1", SUBTITLY_PORT: String(port), SUBTITLY_NO_ONLINE_SEARCH: "1", SUBTITLY_TEST_NO_KEY: "1" });
 
 if ((await uninstallEntries()).length) throw new Error("Subtitly is already installed for this user: the upgrade test needs a machine without it");
 rmSync(home, { recursive: true, force: true });
@@ -77,9 +77,10 @@ await call("/api/setup/done", "POST", {});
 const blob = (await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "ConvertTo-SecureString 'not-a-real-key-upgrade-test' -AsPlainText -Force | ConvertFrom-SecureString"])).out.trim();
 writeFileSync(join(home, "openrouter.key"), blob, "utf8");
 // a finished job: a short video with subtitles next to it (the free "existing" way, no network, no model)
-const ffmpeg = join(oldDir, "resources", "app.asar.unpacked", "node_modules", "ffmpeg-static", "ffmpeg.exe");
+// (0.2.x ships its FFmpeg in resources/ffmpeg/bin, an LGPL build without x264; 0.1.x had ffmpeg-static)
+const ffmpeg = [join(oldDir, "resources", "ffmpeg", "bin", "ffmpeg.exe"), join(oldDir, "resources", "app.asar.unpacked", "node_modules", "ffmpeg-static", "ffmpeg.exe")].find((f) => existsSync(f)) ?? "ffmpeg.exe";
 const video = join(scratch, "Upgrade test clip.mp4");
-r = await run(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3", "-shortest", "-c:v", "libx264", "-c:a", "aac", video]);
+r = await run(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x240:rate=10", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3", "-shortest", "-c:v", "mpeg4", "-c:a", "aac", video]);
 check(r.code === 0 && existsSync(video), "a test clip was made with the app's own ffmpeg");
 writeFileSync(join(scratch, "Upgrade test clip.en.srt"), "1\n00:00:00,500 --> 00:00:01,400\nThis is the first line of the test.\n\n2\n00:00:01,600 --> 00:00:02,800\nAnd this is the second one, at the end.\n");
 const { job } = await call("/api/jobs", "POST", { path: video, lang: "en", source: "window" });
@@ -153,7 +154,9 @@ const st = await call("/api/setup");
 check(st.items.rightClick && st.items.startup && st.items.vlc, "Settings shows the three integrations still on");
 const upd = await call("/api/updates");
 // the hidden test window shows Home at once; the note is marked seen only when a focused window showed it
-if (!check(upd.justUpdated?.to === newVersion && upd.justUpdated?.from === "", `the window has the one-time "Updated to v${newVersion}" note (from an older version)`)) {
+// (0.1.x did not write down its version, so the note cannot name it; from 0.2 on it can)
+const from = moves ? "" : oldVersion;
+if (!check(upd.justUpdated?.to === newVersion && upd.justUpdated?.from === from, `the window has the one-time "Updated to v${newVersion}" note (from ${from || "an older version"})`)) {
   console.log(`  /api/updates: ${JSON.stringify(upd)}`);
   console.log(`  update.json: ${existsSync(join(home, "update.json")) ? readFileSync(join(home, "update.json"), "utf8") : "(none)"}`);
   console.log(`  helper.log: ${readFileSync(join(home, "helper.log"), "utf8").split("\n").filter((l) => /update|helper 0/.test(l)).slice(-8).join(" | ")}`);

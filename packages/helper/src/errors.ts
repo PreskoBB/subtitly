@@ -27,6 +27,12 @@ export type ErrorCode =
   | "liveStream"
   | "tooLong"
   | "overBudget"
+  | "pageDrm"
+  | "pageBlocked"
+  | "pageNoVideo"
+  | "pageOtherVideo"
+  | "pageFailed"
+  | "pageLocal"
   | "generic";
 
 /** What the window offers next to the message. */
@@ -66,6 +72,8 @@ export interface JobError {
   /** For confirmPaid: the most the step can cost ("about estimateUsd, at most maxUsd"); a yes is given for this (approvedUsd). */
   maxUsd?: number;
   capUsd?: number;
+  /** For cap: what this month has spent so far (USD). */
+  spentUsd?: number;
   /** For confirmPaid: what the paid step is (the window words its price question from it). */
   ask?: PaidAsk;
   /** For a failed translation: another model the person may try, at its price. */
@@ -158,6 +166,20 @@ export class StreamFetchError extends Error {
     this.name = "StreamFetchError";
   }
 }
+/**
+ * "From the sound" for a video that plays in a browser: the app opened the page in its own hidden window to find the
+ * video's stream, and could not use what it found. Each kind has its own plain sentence (no stream is paid for):
+ *   drm: the video is protected, nobody can read its sound; blocked: the page wants a sign-in or a "not a robot" check;
+ *   noVideo: no stream this can read showed up; otherVideo: the page played another video (another length) than the
+ *   one the person watches; failed: the page did not open; local: the page is on this PC or the local network (the app
+ *   opens only public pages by itself); unavailable: this build has no page reader.
+ */
+export class PageSoundError extends Error {
+  constructor(readonly kind: "drm" | "blocked" | "noVideo" | "otherVideo" | "failed" | "local" | "unavailable") {
+    super(`the page's sound cannot be had (${kind})`);
+    this.name = "PageSoundError";
+  }
+}
 export class YtdlpError extends Error {
   constructor(
     /** network: this PC seems to be offline; unreachable: other sites answer, this address does not. */
@@ -192,7 +214,14 @@ const FIX: Record<ErrorCode, ErrorFix> = {
   localAddress: "none",
   liveStream: "none",
   tooLong: "none",
-  overBudget: "none",
+  // what was done is kept (heard words, finished lines): trying again asks the price of what is left
+  overBudget: "retry",
+  pageDrm: "none",
+  pageBlocked: "none",
+  pageNoVideo: "none",
+  pageOtherVideo: "none",
+  pageFailed: "retry",
+  pageLocal: "none",
   generic: "retry",
 };
 
@@ -205,7 +234,10 @@ export function classifyError(e: unknown): JobError {
     err.maxUsd = maxUsdFor(e.estimateUsd);
   }
   if (e instanceof ConfirmPaidError && e.ask) err.ask = e.ask;
-  if (e instanceof CapError) err.capUsd = e.capUsd;
+  if (e instanceof CapError) {
+    err.capUsd = e.capUsd;
+    err.spentUsd = e.spentUsd;
+  }
   if (code === "generic") err.detail = redactSecrets(String((e as Error)?.message ?? e)).slice(0, 300);
   return err;
 }
@@ -221,10 +253,13 @@ function chainOf(e: unknown): { name?: string }[] {
 
 function codeOf(e: unknown): ErrorCode {
   if (e instanceof NoKeyError) return "noKey";
+  if (e instanceof PageSoundError) return e.kind === "drm" ? "pageDrm" : e.kind === "blocked" ? "pageBlocked" : e.kind === "noVideo" ? "pageNoVideo" : e.kind === "otherVideo" ? "pageOtherVideo" : e.kind === "local" ? "pageLocal" : "pageFailed";
   // a page's stream on this PC or the home network (safe-net refused it before any connection), or one that cannot be
   // listened to (live, protected, a manifest form this does not read): plain words, not the generic error
   const chain = chainOf(e);
   if (chain.some((x) => x.name === "RefusedAddressError")) return "localAddress";
+  // encrypted so that nobody may read it (DRM): its own plain sentence
+  if (chain.some((x) => x.name === "UnsupportedHlsError" && (x as { kind?: string }).kind === "protected")) return "pageDrm";
   if (chain.some((x) => x.name === "UnsupportedHlsError" || x.name === "LiveStreamError")) return "liveStream";
   if (e instanceof DownloadLimitError) return "tooLong";
   if (e instanceof OverBudgetError) return "overBudget";

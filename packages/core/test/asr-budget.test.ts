@@ -17,7 +17,7 @@ describe("transcribeChunks with a spending limit", () => {
       chunks: [chunk(0), chunk(1), chunk(2), chunk(3)],
       getAudio: async () => ({ bytes: new Uint8Array(4), format: "ogg" }),
       transcriber: {
-        transcribe: async (req) => {
+        transcribe: async (req: { durationSec?: number }) => {
           sent.push(req.durationSec ?? 0);
           return { words: [], segments: [], text: "", usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, costUsd: 0.01 } };
         },

@@ -3,6 +3,135 @@
 Subtitly's version is `major.minor.build`: every build of the 0.2 line is 0.2.N. A section headed with a full version
 (`## 0.2.5`) is about that build only; the `## 0.2` section covers the whole line until the next one.
 
+## 0.2.12
+
+Subtitles from the sound for a video in any browser, the part you are watching first, and prices that hold.
+
+This is the first release since 0.2.6. It brings everything listed under 0.2.7 to 0.2.11 below. The main changes:
+
+- **From the sound, in any browser, Firefox included.** When no subtitles are found for a video on a web page, the
+  card over the video offers to make them, with the price on the button. No browser extension is needed.
+- **The part you are watching comes first.** For a video of ten minutes or more, subtitles start near where you are
+  while the rest is still on its way.
+- **"At most" is kept.** What you agree to pay is the limit on every path, also when a part fails. When a translation
+  needs more, Subtitly asks before it starts.
+- **Trying again** keeps the minutes that were already heard, and does not pay for them a second time.
+- **Another episode at the same address** no longer gets the last episode's subtitles.
+
+New in 0.2.12 itself:
+
+- Security: a web page could offer a stream description (a DASH manifest) written to fill the computer's memory. The
+  length of every address in it, and of all of them together, now has a limit, and such a page is refused.
+
+## 0.2.11
+
+Nobody pays and ends with nothing, and the app reads finished.
+
+- **A translation is priced from its own text when the text says more than the film's length.** A talkative film
+  has far more to translate than its length suggests; once the text exists its price comes from the text. When your
+  yes no longer covers it, Subtitly asks before the translation starts, with the price of what is left; the lines
+  already made stay over the video and one click finishes the rest. A found subtitle file is priced the same way. The
+  price is never lower than the price by length.
+- "This cost more than the price you agreed to" was not true: Subtitly stops before that. The message now says
+  "Stopped at the price you agreed to", keeps what is done and offers to try again.
+- **Trying again from another place in the film** gives you the part you are watching now first; minutes that an
+  earlier try had heard are kept and not heard again.
+- **A lost connection is called a lost connection.** When the page's video could not be reached, the card no longer
+  says the page has no video; it says the sound could not be fetched and offers "Try again".
+- Browser extension: work kept for a page now goes by the video's length as well as the address, so the next episode
+  at the same address never gets the last one's subtitles.
+- Settings: even spacing between headings and fields, one kind of arrow on folded parts, the extension card's lines
+  start at the same edge; the extension guide's pictures show the control, not the empty page around it; Home no
+  longer shows a button that can do nothing while nothing plays. Bulgarian wording read through and corrected.
+- A screen asked for in the first moment after the start (Settings from the tray, while the window is still loading) no
+  longer sends a person who finished the setup through it again.
+- Minutes heard ahead whose cost the provider does not report count against your yes at the list price.
+
+## 0.2.10
+
+The price on the button holds on every path, and the minutes you are watching keep coming.
+
+- **"At most" is kept everywhere.** The part of a film that is heard first now counts against your yes also when it
+  fails half-way, and a translation stops instead of costing more than the button said (before, only the listening
+  was held to it). What a failed or stopped translation had already paid is counted in the month.
+- **The first lines come sooner and do not run out.** The part that is heard first is short (three minutes from where
+  you are); the next eight minutes follow while the whole film is still on its way, so the subtitles stay ahead of
+  you. The watched minutes are fetched before the rest of the film, and the card's count goes up as parts arrive.
+- Minutes that were heard before a job failed (the stream could not be fetched) are kept: trying again does not hear
+  or pay for them a second time.
+- **Another episode at the same address is another video.** On a site that changes the episode without changing the
+  address, the second episode could get the first one's subtitles. Subtitly now also goes by the video's length.
+- A price question you answered leaves the Recent list (it used to stay as "Waiting for your OK" next to the finished
+  subtitles), and the list follows what happens while the window is open.
+- A video you right-click before the setup is finished gets its screen when the setup is done.
+- The offer says what you get: "The part you are watching shows first, then the rest."
+
+## 0.2.9
+
+A long film gets subtitles for the minutes you are watching first, and more videos get an offer at all.
+
+- **From where you are, not from the start.** For a video of ten minutes or more, Subtitly now fetches and listens first
+  to the part you are watching (from a little before where the video is, eight minutes ahead) and shows it over the
+  video, while the whole film is still on its way. Before, nothing showed until the whole film's sound had been
+  fetched, and then it was the first five minutes, wherever you were. Those minutes are listened to and translated
+  once: the rest of the job goes around them.
+- **A player that does not say how long the video is** used to get no offer. Now the card has *From the sound · see
+  the price*: Subtitly looks at the page once (free, nothing is listened to), finds the video's length there and shows
+  the usual price; only a click on that price starts anything paid.
+- **A site that names its video differently from its tab** (an episode's name under the series' tab) used to get no
+  subtitles from the page and no sound, and the card said "keep the tab in front" although it was. The address in
+  front is now read as a guess and used only when the video found there is as long as the one that plays; when it is
+  not, nothing is listened to and the card says to bring the video's tab in front. The card names the site before you
+  click ("Uses the tab in front: example.com"), and the click counts for that site only: when another one is in front by
+  then, it is not opened and the card asks again.
+- Fixed: an ended live stream whose recording is not available was called "too long"; it is "not available" now.
+- Fixed (browser extension): a caption file named `.asr.srt` was read as a language called "asr" and its English text
+  offered for a paid translation into English; a seek bar's thumbnail file was listed as subtitles.
+- PRIVACY.md names every place a title or a link goes: the card's "Search elsewhere" (DuckDuckGo), the hosts subtitle
+  files are downloaded from, the one subtitle site without an encrypted address, and when a link from a playing tab is
+  kept in History.
+
+## 0.2.8
+
+Subtitles from the sound for a video in any browser, Firefox included: when none are found for free, the card offers to make them, with the price on the button.
+
+- **The sound of any page, no extension.** When a video plays in a browser and no subtitles are found for it, the card
+  now offers *Make them from the sound*, with its price ("about X, at most Y"). The price comes from the video's length
+  as the player reports it, so it is there at once. After your click Subtitly opens the page a second time, in its own
+  hidden and muted window, finds the video's stream there (HLS, DASH or a video file, also inside a frame of another
+  site), listens to it and translates. Until now this needed the browser extension, so Firefox never got it.
+- **One click away wherever you could end up without subtitles:** when nothing is found, in the list of other files,
+  after "No" and "Wrong subtitles?", on the Home page's "Playing now" and in the tray menu.
+- **Only the video you are watching.** A stream is listened to only when it is as long as your video. An advert before
+  the film, a trailer or another video on the page is never listened to, and nothing is paid for it.
+- **The first minutes show while the rest is made** (videos of ten minutes or more), as for files in VLC.
+- **The card says what it is doing:** opening the page, fetching the sound, listening, translating, with a Stop button.
+  Stop ends it; nothing more is paid.
+- **When the sound cannot be had, the card says why in one sentence** and what to do next: the video is protected
+  (DRM), the page wants a sign-in or a "not a robot" check (Subtitly never does either), the page has no video it can
+  read, it played another video, it did not open, it is on your home network, or it is a live stream. When this
+  month's limit is what stands in the way, the card says so before you click, with what is left of it.
+- The "Found in English. Translate them…?" card has a second button, *Wrong title*, that leads to the other files and
+  to the sound.
+- Fixed: a stream whose later pieces could not be fetched gave subtitles for the first part of the video only, with
+  nothing said. It now fails with the stream message and can be tried again (the extension's jobs too).
+- **A slow player is waited for:** up to a minute while the page is still loading, with a Stop button all the time.
+- Privacy: the hidden window has none of your cookies or sign-ins, keeps nothing, and its page cannot reach this PC or
+  your home network (WebRTC included). The page's address is used for that one job and is not written to the history or the log. See
+  PRIVACY.md and SECURITY.md.
+
+## 0.2.7
+
+The "Need subtitles?" card stays quiet on YouTube in every Firefox, and an ignored card comes back.
+
+- Firefox with more than one profile adds the profile's name to its window title, and Subtitly then did not recognise
+  YouTube and other video sites. It does now, in private windows too. While such a video plays in a tab that is not in
+  front, the card waits until it can tell which site it is.
+- A card nobody answered no longer counts as a "no": it comes back when the video is played or opened again, three times
+  at most. Its x still means no for that video.
+- A video whose length the player reports late (a slow stream, an ad first) gets its card as soon as the length is known.
+- A paused video in one browser no longer keeps the card away from a video that plays in another.
+
 ## 0.2 — first public release
 
 Subtitly now updates itself quietly from GitHub, and so does its copy of yt-dlp.

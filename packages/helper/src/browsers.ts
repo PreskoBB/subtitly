@@ -13,6 +13,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { heldBack } from "./desktop.js";
 
 export type BrowserId = "chrome" | "edge" | "brave" | "opera" | "operagx" | "vivaldi" | "chromium" | "firefox";
 
@@ -176,6 +177,8 @@ export async function detectBrowsers(probe: BrowserProbe = realProbe): Promise<B
  */
 export function openInBrowser(b: Pick<BrowserInfo, "exe" | "id">, url: string, spawnImpl: typeof spawn = spawn): boolean {
   if (!b.exe || !existsSync(b.exe)) return false;
+  // (a test that hands in its own spawn is testing this function; the real spawn never runs in a test: desktop.ts)
+  if (spawnImpl === spawn && heldBack(`${basename(b.exe)} ${url}`)) return true;
   let exe = b.exe;
   if ((b.id === "opera" || b.id === "operagx") && basename(exe).toLowerCase() === "opera.exe" && existsSync(join(dirname(exe), "launcher.exe"))) exe = join(dirname(exe), "launcher.exe");
   try {

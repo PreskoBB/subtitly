@@ -22,6 +22,7 @@ import { OpenRouterConnect } from "./openrouter-account.js";
 import { RecordStore } from "./records.js";
 import { SpendLedger } from "./spend.js";
 import { resolveDirs, resolveOutputDir, resolvePort, resolveWorkDir } from "./paths.js";
+import type { NetPolicy } from "./safe-net.js";
 import { type AppContext, createApp } from "./server.js";
 import { DEFAULT_REG_ROOT, DEFAULT_RUN_KEY, type LaunchCommand, SetupManager, type SetupContext, vlcPrefsOf } from "./setup.js";
 import { SettingsStore } from "./settings.js";
@@ -88,6 +89,13 @@ export interface HelperOptions {
   titleSearch?: TitleSearchDeps;
   /** Replace the ffmpeg windows the sound-based timing of web video listens with (tests: no network). */
   streamSync?: StreamSyncDeps;
+  /**
+   * The desktop app's page reader: opens a page a browser plays in the app's own hidden window and says which streams
+   * its player loads (the overlay's "from the sound"). Without it that way is never offered.
+   */
+  readPage?: EngineDeps["readPage"];
+  /** Tests: the name lookup and what counts as private for addresses that came from a web page (safe-net.ts). */
+  net?: Omit<NetPolicy, "allowOrigin">;
 }
 
 export interface HelperHandle {
@@ -154,7 +162,7 @@ export async function startHelper(o: HelperOptions): Promise<HelperHandle> {
   const keys = new KeyStore(dirs.home, o.protector, o.keyLoad);
   const workDir = (): string => resolveWorkDir(settings.get().workDir, env);
 
-  const deps = o.deps ?? createRealDeps({ getKey: async () => (await keys.get())?.key, settings: () => settings.get(), cacheDir: dirs.cache, workDir, env });
+  const deps = o.deps ?? createRealDeps({ getKey: async () => (await keys.get())?.key, settings: () => settings.get(), cacheDir: dirs.cache, workDir, env, ...(o.readPage ? { readPage: o.readPage } : {}), ...(o.net ? { net: o.net } : {}) });
   const records = new RecordStore(join(dirs.home, "records"));
   const ledger = new SpendLedger(dirs.home);
   await ledger.load();

@@ -9,6 +9,7 @@
  * follows the mouse like a player's controls, and the card comes by itself only for long videos, not on video sites
  * unless allowed, never for a site or app turned off on the card (and Settings shows and clears that list). The real reader with real browsers: native/media-session/spike/overlay-e2e.mjs.
  */
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -118,12 +119,9 @@ describe.runIf(process.platform === "win32" && !notLaunchable)("overlay mode in 
 
     // BUG-298: the card is shown, nobody clicked: nothing readable about the video is on disk
     const log = await readFile(join(dir, "home", "helper.log"), "utf8");
-    const offered = await readFile(join(dir, "home", "overlay", "offered.json"), "utf8");
-    for (const word of ["a film", "some site", "2020"]) {
-      expect(log.toLowerCase()).not.toContain(word);
-      expect(offered.toLowerCase()).not.toContain(word);
-    }
-    expect(JSON.parse(offered)).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
+    for (const word of ["a film", "some site", "2020"]) expect(log.toLowerCase()).not.toContain(word);
+    // showing the card is no answer: nothing is kept about this video yet
+    expect(existsSync(join(dir, "home", "overlay", "answered.json"))).toBe(false);
     expect(log).toContain("overlay: following a Chrome session");
 
     await ov(`o.useFile(${JSON.stringify(srt)})`);
@@ -363,6 +361,93 @@ describe.runIf(process.platform === "win32" && !notLaunchable)("overlay mode in 
     expect(log).toContain("not offered by itself (site)");
   });
 
+  it("YouTube in a Firefox with a named profile is a video site; in a tab nobody looks at, the card waits (0.2.6 asked there)", { timeout: 40_000 }, async () => {
+    const ff = "308046B0AF4A39CB";
+    const play = (title: string, artist: string) => ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: ff, sessions: [{ app: ff, title, artist, album: "", status: "playing", rate: 1, pos: 0, end: 90 * 60_000, upd: Date.now(), recv: Date.now() }] })})`);
+    await windowsEv("firefox.exe", "Long Interview Four - YouTube \u2014 Original profile \u2014 Mozilla Firefox");
+    await play("Long Interview Four", "A Channel");
+    await sleep(3500);
+    expect(await status()).toMatchObject({ state: "declined", reason: "site", site: "YouTube" });
+    expect((await debug()).card?.visible ?? false).toBe(false);
+    // the next one plays on while another tab is in front: no card, and once its tab is back it is YouTube
+    await windowsEv("firefox.exe", "My Mail \u2014 Original profile \u2014 Mozilla Firefox");
+    await play("Long Interview Five", "A Channel");
+    await sleep(4500);
+    expect(await status()).toMatchObject({ state: "new" });
+    expect((await debug()).card?.visible ?? false).toBe(false);
+    await windowsEv("firefox.exe", "Long Interview Five - YouTube \u2014 Original profile \u2014 Mozilla Firefox");
+    expect(await until(async () => (await status()).state === "declined")).toBe(true);
+    expect(await status()).toMatchObject({ reason: "site", site: "YouTube" });
+    // a film on another site in the same Firefox, right after: the card comes
+    await windowsEv("firefox.exe", "Some Documentary - Film Site \u2014 Original profile \u2014 Mozilla Firefox");
+    await play("Some Documentary", "");
+    expect(await until(async () => (await debug()).card?.state === "asking" && !!(await debug()).card?.visible)).toBe(true);
+    expect(await cardText()).toContain("Don't offer for Firefox");
+  });
+
+  it("an ignored card is no answer: it comes back when the video is played or opened again, three times at most; its x is final", { timeout: 60_000 }, async () => {
+    const film = (status: string) => state({ title: "Ignored Film Title", status, upd: Date.now() });
+    const none = () => ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: "", sessions: [] })})`);
+    const asks = () => until(async () => (await debug()).card?.state === "asking" && !!(await debug()).card?.visible, 6000);
+    const gone = () => until(async () => !(await debug()).card?.visible);
+    await none();
+    expect(await gone()).toBe(true);
+    await film("playing");
+    expect(await asks()).toBe(true);
+    // 1: ignored; the video simply plays on: the card stays away
+    await ov("o.onCardCommand('timeout')");
+    expect(await gone()).toBe(true);
+    await film("playing");
+    await sleep(4000);
+    expect((await debug()).card?.visible).toBe(false);
+    expect(await status()).toMatchObject({ state: "declined", canAsk: true });
+    // paused and played again: it asks again. 2: ignored
+    await film("paused");
+    await film("playing");
+    expect(await asks()).toBe(true);
+    await ov("o.onCardCommand('timeout')");
+    expect(await gone()).toBe(true);
+    // the page opened again: it asks again. Another video cuts in: that is no answer either, and costs no try
+    await none();
+    await film("playing");
+    expect(await asks()).toBe(true);
+    await state({ title: "Another Short Thing", end: 60_000 });
+    expect(await gone()).toBe(true);
+    await film("playing");
+    expect(await asks()).toBe(true);
+    // 3: ignored; now it leaves this video alone
+    await ov("o.onCardCommand('timeout')");
+    expect(await gone()).toBe(true);
+    await none();
+    await film("playing");
+    await sleep(4000);
+    expect((await debug()).card?.visible).toBe(false);
+    // another film, closed with its x: not asked again
+    await state({ title: "Closed Film Title" });
+    expect(await asks()).toBe(true);
+    await ov("o.onCardCommand('close')");
+    expect(await gone()).toBe(true);
+    await none();
+    await state({ title: "Closed Film Title" });
+    await sleep(4000);
+    expect((await debug()).card?.visible).toBe(false);
+  });
+
+  it("a length the player fills in late still brings the card; a paused video elsewhere does not keep it away", { timeout: 40_000 }, async () => {
+    await session("Chrome", "Slow Stream Title", 0);
+    expect(await until(async () => (await status()).reason === "unknown", 20_000)).toBe(true);
+    await session("Chrome", "Slow Stream Title", 100 * 60_000);
+    expect(await until(async () => (await debug()).card?.state === "asking" && !!(await debug()).card?.visible)).toBe(true);
+    await ov("o.onCardCommand('close')");
+    expect(await until(async () => !(await debug()).card?.visible)).toBe(true);
+    // it is paused in Chrome; a film starts in Edge
+    const s = (app: string, title: string, status: string) => ({ app, title, artist: "", album: "", status, rate: 1, pos: 0, end: 100 * 60_000, upd: Date.now(), recv: Date.now() });
+    await ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: "MSEdge", sessions: [s("Chrome", "Slow Stream Title", "paused"), s("MSEdge", "Film In Edge", "playing")] })})`);
+    expect((await debug()).following?.title).toBe("Film In Edge");
+    expect(await until(async () => (await debug()).card?.state === "asking" && !!(await debug()).card?.visible)).toBe(true);
+    await ov("o.onCardCommand('close')");
+  });
+
   it("stops when the mode is switched off, and the Home page turns it on again", async () => {
     // (a video the person asked for by hand is followed even with the mode off: this one ends first)
     await ov(`o.onEvent(${JSON.stringify({ ev: "state", cause: "test", recv: Date.now(), current: "", sessions: [] })})`);
@@ -376,6 +461,6 @@ describe.runIf(process.platform === "win32" && !notLaunchable)("overlay mode in 
     expect(await main<boolean>("globalThis.__subtitly.handle.settings.get().overlay")).toBe(true);
     // and after the whole run (file, nudges, new titles, a video page) the log still names no video
     const log = (await readFile(join(dir, "home", "helper.log"), "utf8")).toLowerCase();
-    for (const word of ["a film", "some site", "second clip", "cats doing things", "youtube"]) expect(log).not.toContain(word);
+    for (const word of ["a film", "some site", "second clip", "cats doing things", "youtube", "long interview", "ignored film", "film in edge"]) expect(log).not.toContain(word);
   });
 });

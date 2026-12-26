@@ -40,21 +40,21 @@ describe("the overlay stores nothing readable about media nobody asked about", (
     const home = await temp();
     const lines: string[] = [];
     const svc = new MediaSessionService({ jobs: {} as never, settings: () => defaultSettings(), home, log: (l) => lines.push(l) });
-    await svc.markOffered(KEY);
+    await svc.markAnswered(KEY);
     await svc.setOffset(KEY, 1500);
     const text = await allText(join(home, "overlay"));
     for (const word of ["secret", "film", "private", "stream", "chrome", "2021"]) expect(text.toLowerCase()).not.toContain(word);
-    const offered = JSON.parse(await readFile(join(home, "overlay", "offered.json"), "utf8")) as string[];
-    expect(offered).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
+    const answered = Object.keys(JSON.parse(await readFile(join(home, "overlay", "answered.json"), "utf8")) as object);
+    expect(answered).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
     expect((await readFile(join(home, "overlay", "salt"), "utf8")).trim()).toMatch(/^[0-9a-f]{64}$/);
     // the same install recognises the video again; another install's salt gives other hashes
     const again = new MediaSessionService({ jobs: {} as never, settings: () => defaultSettings(), home });
-    expect(await again.wasOffered(KEY)).toBe(true);
+    expect(await again.mayAsk(KEY)).toBe(false);
     expect(await again.offset(KEY)).toBe(1500);
     const otherHome = await temp();
     const other = new MediaSessionService({ jobs: {} as never, settings: () => defaultSettings(), home: otherHome });
-    await other.markOffered(KEY);
-    expect(JSON.parse(await readFile(join(otherHome, "overlay", "offered.json"), "utf8"))).not.toEqual(offered);
+    await other.markAnswered(KEY);
+    expect(Object.keys(JSON.parse(await readFile(join(otherHome, "overlay", "answered.json"), "utf8")) as object)).not.toEqual(answered);
     expect(lines.join("\n").toLowerCase()).not.toContain("secret");
   });
 
@@ -62,11 +62,12 @@ describe("the overlay stores nothing readable about media nobody asked about", (
     const home = await temp();
     await mkdir(join(home, "overlay"), { recursive: true });
     await writeFile(join(home, "overlay", "offered.json"), JSON.stringify([KEY]));
+    await writeFile(join(home, "overlay", "answered.json"), JSON.stringify({ [KEY]: -1 }));
     await writeFile(join(home, "overlay", "offsets.json"), JSON.stringify({ [KEY]: 500 }));
     const svc = new MediaSessionService({ jobs: {} as never, settings: () => defaultSettings(), home });
-    expect(await svc.wasOffered(KEY)).toBe(false);
+    expect(await svc.mayAsk(KEY)).toBe(true);
     expect(await svc.offset(KEY)).toBe(0);
-    await svc.markOffered("chrome|another|1");
+    await svc.markAnswered("chrome|another|1");
     await svc.setOffset("chrome|another|1", 500);
     const text = await allText(join(home, "overlay"));
     expect(text.toLowerCase()).not.toContain("secret");

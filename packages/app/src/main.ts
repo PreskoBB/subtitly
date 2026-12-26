@@ -18,16 +18,39 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import electronUpdater from "electron-updater";
-import { BRAND, CHANGES, type Desktop, type HelperHandle, VERSION, startHelper, stringTable } from "@subtitly/helper";
+import { BRAND, CHANGES, type Desktop, type HelperHandle, VERSION, startHelper, stringTable, testNetPolicy } from "@subtitly/helper";
 import { parseArgs } from "./args.js";
 import { outsideUrl } from "./links.js";
 import { BUBBLE_SIZE, BubbleController, type BubbleWindowLike } from "./bubble.js";
 import { foregroundWindow } from "./foreground.js";
 import { UPDATE_PUBLIC_KEY, type UpdaterEngine, Updater, takeRestartNote } from "./updater.js";
 import { overlayMenuItems, startOverlay } from "./overlay/index.js";
+import { PageReader } from "./overlay/page-reader.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TEST = process.env.SUBTITLY_TEST === "1";
+// A test or QA run happens on a PC that somebody uses, where Subtitly itself may be installed and running. Such a run
+// has a data folder and a port of its own or it does not start at all, and nothing it does can open the person's
+// browser, Explorer or a file dialog: those are replaced right here, before anything else runs (a test that wants to
+// see what would have opened reads globalThis.__subtitlyOpened, or puts its own function in their place).
+if (TEST) {
+  const port = Number(process.env.SUBTITLY_PORT);
+  // on a throwaway machine (the release tests on a GitHub runner) the ordinary data folder is the one under test
+  const ownFolder = !!process.env.SUBTITLY_HOME || process.env.SUBTITLY_DISPOSABLE_MACHINE === "1";
+  if (!ownFolder || !Number.isInteger(port) || port <= 0 || port === 47123) {
+    console.error("NOT STARTED: a test run (SUBTITLY_TEST=1) needs its own SUBTITLY_HOME and its own SUBTITLY_PORT (never 47123, the port of the app a person runs).");
+    app.exit(64);
+    process.exit(64);
+  }
+  const opened: string[] = ((globalThis as { __subtitlyOpened?: string[] }).__subtitlyOpened = []);
+  shell.openExternal = async (url: string): Promise<void> => void opened.push(String(url));
+  shell.openPath = async (path: string): Promise<string> => (opened.push(`path:${path}`), "");
+  shell.showItemInFolder = (path: string): void => void opened.push(`folder:${path}`);
+  dialog.showOpenDialog = (async () => (opened.push("dialog:open"), { canceled: true, filePaths: [] })) as unknown as typeof dialog.showOpenDialog;
+  dialog.showSaveDialog = (async () => (opened.push("dialog:save"), { canceled: true })) as unknown as typeof dialog.showSaveDialog;
+  dialog.showMessageBox = (async () => (opened.push("dialog:message"), { response: 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
+  dialog.showErrorBox = (title: string): void => void opened.push(`dialog:error ${title}`);
+}
 const packaged = app.isPackaged;
 const appDir = packaged ? app.getAppPath() : join(here, "..");
 
@@ -55,6 +78,9 @@ const dataHome = process.env.SUBTITLY_HOME || join(process.env.APPDATA || app.ge
 mkdirSync(dataHome, { recursive: true });
 app.setPath("userData", join(dataHome, "electron"));
 app.setAppUserModelId("com.subtitly.app");
+// Subtitly is no media player: nothing it loads (the overlay's hidden page reader plays a video, muted, for a few
+// seconds to see its stream) may show up in Windows' media controls or answer the media keys
+app.commandLine.appendSwitch("disable-features", "HardwareMediaKeyHandling,MediaSessionService");
 
 let handle: HelperHandle | undefined;
 let win: BrowserWindow | undefined;
@@ -62,6 +88,23 @@ let tray: Tray | undefined;
 let quitting = false;
 let stopping = false;
 let updater: Updater | undefined;
+/**
+ * The overlay's "from the sound" for a page a browser plays: the page opened a second time in a hidden, muted,
+ * locked-down window of the app, to see which stream its player loads (overlay/page-reader.ts). Made on first use.
+ */
+let pageReader: PageReader | undefined;
+// automated tests only: a test site on its own loopback address stands in for the internet (safe-net.ts testNetPolicy)
+const testNet = TEST ? testNetPolicy(process.env.SUBTITLY_TEST_NET) : undefined;
+function readerOfPages(): PageReader {
+  pageReader ??= new PageReader({
+    selfPorts: handle ? [handle.port] : [],
+    ...(testNet ? { net: testNet } : {}),
+    log: (line) => handle?.log(`overlay: ${line}`),
+    ...(existsSync(join(here, "page-preload.cjs")) ? { preload: join(here, "page-preload.cjs") } : {}),
+    ...(TEST && Number(process.env.SUBTITLY_TEST_READ_LIMIT_MS) > 0 ? { limitMs: Number(process.env.SUBTITLY_TEST_READ_LIMIT_MS) } : {}),
+  });
+  return pageReader;
+}
 
 /**
  * Updates: the installed app (and the release workflow's update test, which names its own feed with SUBTITLY_UPDATE_URL).
@@ -308,6 +351,9 @@ if ((!TEST || process.env.SUBTITLY_TEST_LOCK === "1") && !app.requestSingleInsta
       desktop,
       onQuit: () => app.quit(),
       onAttention: (id) => showWindow(`/job/${id}`),
+      // "from the sound" for a video that plays in a browser: the app finds its stream itself (the page reader)
+      readPage: (url, o) => readerOfPages().read(url, o),
+      ...(testNet ? { net: testNet } : {}),
       updates: {
         status: () => updater?.status() ?? { supported: false, auto: true, current: VERSION, state: "idle" },
         check: async () => (updater ? updater.check() : { supported: false, auto: true, current: VERSION, state: "idle" }),
@@ -358,8 +404,8 @@ if ((!TEST || process.env.SUBTITLY_TEST_LOCK === "1") && !app.requestSingleInsta
     });
     updater.init();
     updater.start();
-    startOverlay({ handle, uiDir: paths.ui, appDir, openExternal: openOutside, test: TEST });
-    if (TEST) (globalThis as { __subtitly?: unknown }).__subtitly = { handle, getWindow: () => win, handleArgs, bubbles: bubbleController, updater };
+    startOverlay({ handle, uiDir: paths.ui, appDir, openExternal: openOutside, showApp: (hash) => showWindow(hash), test: TEST });
+    if (TEST) (globalThis as { __subtitly?: unknown }).__subtitly = { handle, getWindow: () => win, handleArgs, bubbles: bubbleController, updater, pageReader: readerOfPages, trayMenu };
     createTray();
     const firstRun = !handle.settings.get().setupDone;
     // a start by Windows or by VLC stays hidden in the tray, except on the very first run, which shows the checklist

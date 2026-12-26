@@ -135,3 +135,95 @@
 .none .main {
   padding: 10px 0;
 }
+/* a second line that may wrap: the price's "at most", why the sound cannot be had, an error's next step */
+.sub.wrap {
+  white-space: normal;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  text-wrap: pretty;
+}
+.text.wrap2 {
+  white-space: normal;
+  font-size: 15px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-wrap: balance;
+}
+.acts {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.act:focus-visible,
+.alt:focus-visible,
+.close:focus-visible,
+.mute:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.act:active {
+  filter: brightness(0.94);
+}
+/* the working card: the step, the bar, and under it what already shows and the way to stop */
+.working .main {
+  padding: 10px 0;
+  gap: 7px;
+}
+.working .text {
+  font-size: 15px;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+.foot .sub {
+  flex: 1;
+  min-width: 0;
+}
+/* "from the sound" as one more row of the list of other files: the same row, its price in the accent colour */
+.alt.sound {
+  border-color: var(--accent);
+}
+.alt.sound .altname {
+  color: var(--accent);
+}
+.failed .main {
+  padding: 10px 0;
+}
+.failed .text.wrap2 {
+  color: var(--ink);
+}
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+/* "from the sound": the button with its price and, close under it, the most it can cost (one group) */
+.offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 3px 0 5px;
+}
+.offer .act {
+  height: 30px;
+  font-size: 13.5px;
+}
+.none .text,
+.pick .text {
+  white-space: normal;
+}
+/* every line keeps its natural height (the window is sized by the text, never the text by the window) */
+.main > *,
+.askcol > * {
+  flex-shrink: 0;
+}
+.alt .sub {
+  max-width: 100%;
+}

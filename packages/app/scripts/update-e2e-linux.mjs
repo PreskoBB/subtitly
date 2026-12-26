@@ -69,6 +69,7 @@ const feed = `http://127.0.0.1:${feedPort}/v${N1}/`;
 const appEnv = (port) => ({
   ...process.env,
   SUBTITLY_TEST: "1",
+  SUBTITLY_DISPOSABLE_MACHINE: "1", // the ordinary data folder: an update must keep what is in it
   SUBTITLY_PORT: String(port),
   SUBTITLY_NO_ONLINE_SEARCH: "1",
   SUBTITLY_TEST_NO_KEY: "1",

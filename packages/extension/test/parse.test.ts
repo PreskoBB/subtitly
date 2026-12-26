@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript modules
-import { findCue, guessLangFromUrl, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, pickById, pickSource, previewOf } from "../src/lib/parse.js";
+import { findCue, guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, pickById, pickSource, previewOf } from "../src/lib/parse.js";
 import { extensionIdFromKey } from "../../helper/src/extension-info.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -98,6 +98,18 @@ describe("TTML, YouTube and file names", () => {
     expect(guessLangFromUrl("https://x.example/subs_bg.srt")).toBe("bg");
     expect(guessLangFromUrl("https://x.example/captions-pt-BR.vtt")).toBe("pt-br");
     expect(guessLangFromUrl("https://x.example/subtitles.vtt")).toBe("");
+    // only a real language code counts: "asr" (automatic speech recognition) names no language (BUG-211)
+    expect(guessLangFromUrl("https://archive.example/download/Film1938/Film1938.asr.srt")).toBe("");
+    expect(guessLangFromUrl("https://x.example/film.auto.vtt")).toBe("");
+    expect(guessLangFromUrl("https://x.example/film.new.srt")).toBe("");
+    expect(guessLangFromUrl("https://x.example/subtitles-eng.vtt")).toBe("eng");
+    expect(isAutoCaptionName("https://archive.example/download/Film1938/Film1938.asr.srt")).toBe(true);
+    expect(isAutoCaptionName("https://x.example/film.en.vtt")).toBe(false);
+    // a seek bar's thumbnail strip is a WebVTT file of picture addresses: not subtitles (BUG-212)
+    const cue = (text: string) => ({ start: 0, end: 1000, text });
+    expect(isPictureTrack([cue("https://archive.example/download/Film1938.thumbs/Film1938_000240.jpg"), cue("Film1938_000270.jpg#xywh=0,0,160,90"), cue("thumbs/3.webp")])).toBe(true);
+    expect(isPictureTrack([cue("Certainly the drill that comes from a boat ride"), cue("is one of the best. See photo.jpg")])).toBe(false);
+    expect(isPictureTrack([])).toBe(false);
   });
 });
 

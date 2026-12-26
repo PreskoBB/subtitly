@@ -10,8 +10,8 @@
 // What it knows about a page's streams comes from three places that do not depend on each other (the browser's request
 // list, the page hook, the frame's resource list: see content.js), is kept per tab, survives the browser stopping this
 // script (session storage), and is forgotten only when the browser loads another page (see wipeTab).
-import { OpenRouterChatClient, cleanCues, decodeSubtitleBytes, parseSubtitles, translateCues, usableReference, verifyTrack } from "./core/index.js";
-import { guessLangFromUrl, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, norm, pickById, previewOf, withParam, withTokenOf } from "./lib/parse.js";
+import { OpenRouterChatClient, cleanCues, decodeSubtitleBytes, detectLanguage, parseSubtitles, translateCues, usableReference, verifyTrack } from "./core/index.js";
+import { guessLangFromUrl, isAutoCaptionName, isPictureTrack, isHlsMaster, parseHlsMaster, parseHlsMedia, parseJson3, parseMpdText, parseTtml, parseYoutubeCaptionTracks, candidateId, norm, pickById, previewOf, withParam, withTokenOf } from "./lib/parse.js";
 import { titleCandidates, understandPage } from "./lib/pagetitle.js";
 import { isOwnPage } from "./lib/sender.js";
 import { browserOf, headersFor, hlsRoleOf, kindOfStreamUrl, rankStreams, streamEntry, urlLine, urlShape } from "./lib/diagnostics.js";
@@ -519,7 +519,7 @@ async function discover(tabId) {
     for (const v of f.videos) for (const tr of v.tracks) cands.push({ kind: "track", frameId, videoId: v.id, index: tr.index, lang: tr.lang, label: tr.label, url: tr.src, auto: false });
   }
   for (const s of t.streams) {
-    if (s.kind === "file") cands.push({ kind: "file", lang: s.lang ? norm(s.lang) : guessLangFromUrl(s.url), label: s.label || "", url: s.url, auto: false });
+    if (s.kind === "file") cands.push({ kind: "file", lang: s.lang ? norm(s.lang) : guessLangFromUrl(s.url), label: s.label || "", url: s.url, auto: isAutoCaptionName(s.url) });
     else if (s.kind === "hls" || s.kind === "dash") {
       const m = await manifestOf(t, s);
       if (m?.kind === "hls") for (const r of m.media) if (r.type === "SUBTITLES" && r.uri && !r.forced) cands.push({ kind: "hls", lang: r.lang || "", label: r.name || "", url: r.uri, headers: s.headers, auto: false });
@@ -978,8 +978,26 @@ async function referenceFor(s, cands, cache, t) {
 
 async function cachedRead(s, c, cache) {
   const id = candidateId(c);
-  if (!cache.has(id)) cache.set(id, cleanPageCues(await readCues(c, s)));
-  return cache.get(id);
+  if (!cache.has(id)) {
+    const cues = cleanPageCues(await readCues(c, s));
+    // the thumbnail strip of a seek bar is a WebVTT file of picture addresses: not subtitles (BUG-212)
+    cache.set(id, isPictureTrack(cues) ? [] : cues);
+  }
+  const cues = cache.get(id);
+  // a file that names no language (film.vtt, film.asr.srt): its own text says which it is (BUG-211: English text was
+  // offered for a paid translation into English)
+  if (!c.lang && cues.length) c.lang = textLang(cues);
+  return cues;
+}
+
+/** The language a track's own text is in ("" when it cannot be told). */
+function textLang(cues) {
+  try {
+    const g = detectLanguage(cues.slice(0, 400).map((x) => x.text).join("\n"));
+    return g && g.confidence >= 0.2 ? g.lang : "";
+  } catch {
+    return "";
+  }
 }
 
 /** Ask the app to search the subtitle sites for this page's video. Never throws: null means "nothing to go on". */
@@ -1320,6 +1338,12 @@ async function run(s, sel) {
 /** The steps of the automatic ladder, cheapest first. Returns a plan: { cues, ... } | { listen: true } | { none: true }. */
 async function ladder(s, t, cands, cache, sel, pageTrack, readOne) {
   const lang = s.lang;
+  // a file that names no language (film.vtt, film.asr.srt) is read first: its own text says which it is, so English
+  // text is never sorted as "another language" and offered for a paid translation into English (BUG-211)
+  for (const c of cands) {
+    if (!c.lang && c.kind === "file") await readOne(c);
+    if (s.cancelled) return { none: true };
+  }
   const same = cands.filter((c) => !c.auto && norm(c.lang) === norm(lang));
   const other = cands.filter((c) => !c.auto && norm(c.lang) !== norm(lang)).sort(enFirst);
   const autos = cands.filter((c) => c.auto).sort((a, b) => Number(norm(b.lang) === norm(lang)) - Number(norm(a.lang) === norm(lang)));
@@ -1455,7 +1479,10 @@ function bodyForStream(stream, s, title) {
   // the page the person is on goes along: the app lets a stream from that very origin through only when it is their own
   // private media server (safe-net.ts), and remembers what it heard per page
   const pageUrl = tab(s.tabId)?.url;
-  return { streamUrl: stream.url, streamKind: stream.kind, headers: Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join("\n"), title, lang: s.lang, ...(pageUrl && /^https?:/.test(pageUrl) ? { pageUrl } : {}) };
+  // how long the page's player says the video is: the app keeps its work per page AND length, so the next episode at the
+  // same address is never given the last one's subtitles
+  const videoSec = tab(s.tabId) ? videoDuration(tab(s.tabId), s) : 0;
+  return { streamUrl: stream.url, streamKind: stream.kind, ...(videoSec > 30 ? { videoSec: Math.round(videoSec) } : {}), headers: Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join("\n"), title, lang: s.lang, ...(pageUrl && /^https?:/.test(pageUrl) ? { pageUrl } : {}) };
 }
 
 /** What the app needs to listen to this page's video: its stream (with the player's headers), or the page for yt-dlp. */
@@ -1586,7 +1613,8 @@ async function appJob(s, payload) {
       return { cues: cues.map((c, i) => ({ id: i + 1, ...c })) };
     }
     if (job.state === "error") {
-      const code = job.error?.code;
+      // the app names a protected (DRM) stream on its own since 0.2.8; the popup's "live, protected or..." sentence covers it
+      const code = job.error?.code === "pageDrm" ? "liveStream" : job.error?.code;
       const est = Number(job.error?.estimateUsd);
       const max = Number(job.error?.maxUsd);
       if (code === "confirmPaid" && Number.isFinite(est) && est > 0 && !(est <= (payload.approvedUsd ?? -1))) return { dearer: est, ...(Number.isFinite(max) && max > 0 ? { dearerMax: max } : {}) };
@@ -1985,16 +2013,19 @@ async function listVersions(tabId) {
         .catch(() => ""),
     ),
   );
-  const items = cands.map((c, i) => ({
-    id: candidateId(c),
-    kind: c.kind,
-    lang: c.lang,
-    label: c.label,
-    auto: !!c.auto,
-    translate: norm(c.lang) !== norm(lang),
-    preview: previews[i],
-    current: s?.sourceId === candidateId(c),
-  }));
+  const items = cands
+    .map((c, i) => ({
+      id: candidateId(c),
+      kind: c.kind,
+      lang: c.lang,
+      label: c.label,
+      auto: !!c.auto,
+      translate: norm(c.lang) !== norm(lang),
+      preview: previews[i],
+      current: s?.sourceId === candidateId(c),
+    }))
+    // a file that turned out to hold no subtitles (a seek bar's thumbnail strip: BUG-212) is not offered
+    .filter((it, i) => !(cands[i].kind === "file" && cache.has(it.id) && cache.get(it.id).length === 0));
   // the free sites, by the page's title (only when the app is there, the title is known, and this is not a YouTube-style page)
   let titleNote = "off";
   const page = pageOf(t);

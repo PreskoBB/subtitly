@@ -46,6 +46,28 @@ export function findPlayerWindow(windows: readonly WindowInfo[], session: Pick<M
   return [...mine].sort((a, b) => score(b) - score(a))[0];
 }
 
+/**
+ * Does this browser window show the tab that plays? A browser's window is titled after its tab in front, and a tab that
+ * plays is named by its title unless the site names its media itself, so: the window's title holds the start of the
+ * media's title. A "no" does not mean another tab plays: a site may call its media something else than its tab (an
+ * episode's name under a series' tab). Then the address in front is only a guess (see OverlayVideo.urlGuess).
+ */
+export function tabShows(windowTitle: string, mediaTitle: string): boolean {
+  const t = mediaTitle.toLowerCase().slice(0, 40);
+  return !!t.trim() && windowTitle.toLowerCase().includes(t);
+}
+
+/**
+ * The window whose address is the best guess for a video no window is titled after: the player's window in full screen
+ * (a video in full screen is the tab in front), else the one in front, else the biggest.
+ */
+export function guessPlayerWindow(windows: readonly WindowInfo[], source: SourceInfo): WindowInfo | undefined {
+  const exes = new Set(source.exes.map((e) => e.toLowerCase()));
+  const mine = windows.filter((w) => exes.has(w.exe.toLowerCase()) && !w.min && !w.cloaked && w.w >= 200 && w.h >= 150);
+  const score = (w: WindowInfo): number => (isFullscreen(w) ? 3 : 0) + (w.fg ? 1.5 : 0) + Math.min(1, (w.w * w.h) / (3840 * 2160));
+  return [...mine].sort((a, b) => score(b) - score(a))[0];
+}
+
 /** Is the window covering its whole monitor (a video in full screen)? */
 export function isFullscreen(w: WindowInfo): boolean {
   return w.x <= w.mon.x + 1 && w.y <= w.mon.y + 1 && w.x + w.w >= w.mon.x + w.mon.w - 1 && w.y + w.h >= w.mon.y + w.mon.h - 1;

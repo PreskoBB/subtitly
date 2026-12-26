@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { safeExtensionCopy } from "../scripts/safe-copy.mjs";
 import { fileURLToPath } from "node:url";
 import { type BrowserContext, type Page, chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -19,7 +20,8 @@ import { needTools } from "./tools.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const repo = join(here, "..", "..", "..");
-const dist = join(repo, "packages", "extension", "dist");
+// (never dist/ itself: the copy cannot reach the Subtitly app a person runs on this PC; see scripts/safe-copy.mjs)
+const dist = safeExtensionCopy(join(repo, "packages", "extension", "dist"));
 const SHOTS = join(repo, "packages", "extension", "screenshots");
 const EDGE = ["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"].find((p) => existsSync(p));
 const DEV_ID = "jmcpgodnnnipnkncojamkpihbiefkbkb";

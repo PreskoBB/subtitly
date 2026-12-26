@@ -10,6 +10,7 @@ import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEEP_FIND, DEV_SWITCH, LOAD_BUTTON, developerModeOn, launch, openPage } from "./cdp-pipe.mjs";
+import { stripRealPort } from "./safe-copy.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..");
@@ -68,6 +69,8 @@ for (const arg of process.argv.slice(2)) {
     await new Promise((x) => setTimeout(x, 600));
     await save(`${id}-load`, await page.shot());
     await page.close();
+    // (the folder is this script's own copy; the app's port is taken out of it, so it cannot reach the person's own app)
+    stripRealPort(stable);
     r.loaded = (await b.send("Extensions.loadUnpacked", { path: stable })).id;
     page = await open(b, id);
     await new Promise((x) => setTimeout(x, 1200));

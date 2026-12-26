@@ -3,7 +3,22 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { isTestRun } from "./paths.js";
+
+/**
+ * In an automated test or a QA run (paths.ts isTestRun) nothing here opens anything on the desktop of the person who
+ * uses this PC: no Explorer, no browser, no VLC, no file dialog, and their video folders are not searched. What would
+ * have been started is noted instead (testLaunches), whoever called it and whatever they forgot to replace.
+ */
+const noted: string[] = [];
+export const testLaunches = (): readonly string[] => noted;
+/** True (and noted) when this launch must not happen. */
+export function heldBack(what: string): boolean {
+  if (!isTestRun()) return false;
+  noted.push(what);
+  return true;
+}
 
 export interface Desktop {
   openExternal(url: string): void;
@@ -30,6 +45,7 @@ export function findVlc(env: NodeJS.ProcessEnv = process.env): string | undefine
 }
 
 function detached(exe: string, args: string[], verbatim = false): void {
+  if (heldBack(`${basename(exe)} ${args.join(" ")}`)) return;
   const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: false, windowsVerbatimArguments: verbatim });
   child.on("error", () => undefined);
   child.unref();
@@ -56,6 +72,7 @@ function pickVideoFile(title: string): Promise<string | undefined> {
     "if($d.ShowDialog($f) -eq 'OK'){ [Console]::Out.Write($d.FileName) }",
     "$f.Close()",
   ].join("; ");
+  if (heldBack("the file picker")) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const child = spawn("powershell.exe", ["-STA", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
       windowsHide: true,
@@ -114,6 +131,8 @@ export const realDesktop: Desktop = {
   pickVideoFile,
   playInVlc,
   resolveDropped: (name, size) => {
+    // (a test never looks through the folders of the person who uses this PC; it names its own with SUBTITLY_TEST_DROP_DIR)
+    if (isTestRun()) return process.env.SUBTITLY_TEST_DROP_DIR ? findFileByNameAndSize(name, size, [process.env.SUBTITLY_TEST_DROP_DIR]) : Promise.resolve(undefined);
     const home = homedir();
     return findFileByNameAndSize(name, size, [join(home, "Desktop"), join(home, "Downloads"), join(home, "Videos"), join(home, "Documents"), join(home, "OneDrive", "Desktop"), join(home, "OneDrive", "Videos")]);
   },

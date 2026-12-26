@@ -56,6 +56,34 @@ program's protocol. The OpenRouter sign-in is the OAuth PKCE flow in your browse
 address on 127.0.0.1 that answers "Connected, you can close this tab". No page inside the app gets the camera, the
 microphone, notifications or any other permission.
 
+### The hidden page window ("from the sound" for a video in a browser)
+
+To make subtitles from the sound of a video that plays in a browser, somebody has to see which stream the page's
+player loads. Without the extension the app does that itself: after your click on the price (or on "see the price", for a player that does not say how long its video is: then only to measure the video, nothing is listened to) it opens the page's
+address a second time in a window of its own, takes note of the video's stream and closes the window. That page is
+treated as untrusted:
+
+- **Hidden and silent.** The window is never shown, cannot take the focus, has no taskbar button and is muted from the
+  first moment. It does not appear in Windows' media controls.
+- **Nothing of yours, nothing kept.** It has its own in-memory session: none of your cookies or sign-ins, no cache on
+  disk; its storage and connections are cleared when it closes.
+- **No way into the app.** It is sandboxed and context-isolated, without Node. Its preload script exposes nothing and
+  holds no channel to the app: it only puts three small scripts into the page before the page's own scripts run. The
+  app asks those scripts what they saw and treats every answer as untrusted data.
+- **No way into your PC or your network.** Every request of that window goes through a small proxy inside the app that
+  connects only to public addresses: this PC and the local network are refused by address, after a redirect, and
+  whatever a name resolves to (the window's engine does no name lookups of its own, so the address that was checked is
+  the address that is connected to). Only `http(s)` and WebSocket addresses load. The stream itself is then fetched by
+  the same checked code as every stream a page hands over.
+- **Nothing on your screen.** Every permission is denied (camera, microphone, location, notifications, full screen,
+  opening other programs). Every document is opened under a sandbox policy the app adds, so message boxes, the print
+  dialog, popups and downloads do not happen, whatever the page's scripts try. The app's clicks on a player that
+  waits for one are events made by script, so the page never gets a real user gesture; without one a browser refuses
+  file choosers.
+- **It does not pretend to be you.** It does not sign in, does not answer a "not a robot" check and does not get
+  around a paywall or protection (DRM): a page that wants one of those is reported as such and nothing more happens.
+- **A hard time limit.** The window is destroyed after at most a minute, whatever the page does.
+
 ### Links, VLC, right-click
 
 Video links are read by yt-dlp; files are read by ffmpeg and ffprobe, all shipped with the app and run without a console

@@ -107,6 +107,33 @@ describe("the window's pages", () => {
     }
   });
 
+  it.runIf(!!EDGE)("a screen asked for before the settings have arrived waits for them: a person who finished the setup is not sent through it again", async () => {
+    await helper?.settings.update({ setupDone: true });
+    const browser = await chromium.launch({ executablePath: EDGE, headless: true });
+    try {
+      const ctx = await browser.newContext({ extraHTTPHeaders: { "X-Subtitly-Token": helper?.token as string } });
+      const page = await ctx.newPage();
+      let answer: () => void = () => undefined;
+      const asked = new Promise<void>((r) => (answer = r));
+      await page.route("**/api/settings", async (r) => {
+        await asked;
+        await r.continue();
+      });
+      await page.goto(base);
+      // Settings from the tray, right after the start
+      await page.evaluate(() => void (location.hash = "#/settings"));
+      await page.waitForTimeout(150);
+      expect(await page.locator(".wiz").count()).toBe(0);
+      answer();
+      await page.waitForSelector("main h1");
+      expect(await page.evaluate(() => location.hash)).toBe("#/settings");
+      expect(await page.locator(".wiz").count()).toBe(0);
+    } finally {
+      await browser.close();
+      await helper?.settings.update({ setupDone: false });
+    }
+  });
+
   it.runIf(!!EDGE)("at the window's normal size the setup's monthly limit (and its hint) is in view on the OpenRouter step, without scrolling", async () => {
     const browser = await chromium.launch({ executablePath: EDGE, headless: true });
     const problems: string[] = [];

@@ -189,13 +189,14 @@ export function videoKey(s: Pick<MediaSessionInfo, "app" | "title" | "end">): st
 /**
  * The session to follow: the one already followed while it still exists, else a playing video session (Windows'
  * own "current" one first), else nothing. Paused sessions are kept when followed (the person paused the film) but not
- * picked up anew.
+ * picked up anew. hold = false: nothing is shown or asked for the followed one, so while it is paused another video that
+ * plays takes its place (a paused video in one browser must not keep the card away from a film in another).
  */
-export function chooseSession(sessions: readonly MediaSessionInfo[], current: string, followingKey?: string, allowAny = false): MediaSessionInfo | undefined {
+export function chooseSession(sessions: readonly MediaSessionInfo[], current: string, followingKey?: string, allowAny = false, hold = true): MediaSessionInfo | undefined {
   const eligible = sessions.filter((s) => (allowAny ? sourceOf(s.app).kind !== "vlc" : isVideoSource(s.app)) && s.title.trim() !== "");
   if (followingKey) {
     const same = eligible.find((s) => videoKey(s) === followingKey && s.status !== "closed" && s.status !== "stopped");
-    if (same) return same;
+    if (same && (hold || same.status === "playing" || !eligible.some((s) => s.status === "playing"))) return same;
   }
   const playing = eligible.filter((s) => s.status === "playing");
   return playing.find((s) => s.app === current) ?? playing[0];

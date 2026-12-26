@@ -28,7 +28,7 @@ export {
 export { type SidecarSubtitle, findSidecarSubtitles, pickSidecar, readSubtitleFile } from "./sidecar.js";
 export { FileCache, cacheKey, contentHash, openSubtitlesHash } from "./hash.js";
 export { type LoadKeyOptions, type LoadedKey, loadOpenRouterKey } from "./key.js";
-export { ASR_BITRATE_KBPS, ASR_MAX_BYTES, ASR_MAX_CHUNK_SEC, type StepTiming, type TranscribeMediaOptions, type TranscribeMediaResult, transcribeMedia } from "./transcribe.js";
+export { ASR_BITRATE_KBPS, ASR_MAX_BYTES, ASR_MAX_CHUNK_SEC, type HeardStretch, type StepTiming, type TranscribeMediaOptions, type TranscribeMediaResult, transcribeMedia } from "./transcribe.js";
 export { FileCheckpoint } from "./checkpoint.js";
 export {
   type FindOptions,

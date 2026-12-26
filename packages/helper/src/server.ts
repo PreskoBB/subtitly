@@ -503,6 +503,7 @@ export function createApp(ctx: AppContext): { server: Server; listen(): Promise<
       const job = ctx.jobs.create({
         url: str(c.body.pageUrl),
         streamUrl: str(c.body.streamUrl),
+        ...(typeof c.body.videoSec === "number" && Number.isFinite(c.body.videoSec) && c.body.videoSec > 0 ? { videoSec: Math.min(c.body.videoSec, 24 * 3600) } : {}),
         headers: str(c.body.headers),
         cues: Array.isArray(c.body.cues) ? (c.body.cues as Cue[]) : undefined,
         sourceLang: str(c.body.sourceLang),

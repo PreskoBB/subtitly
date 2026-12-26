@@ -1488,10 +1488,39 @@ details.paste summary {
 }
 
 .advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
   cursor: pointer;
   font-weight: 650;
   color: var(--ink-2);
   padding: 0.3rem 0;
+  list-style: none;
+}
+
+.advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+/* the app's own arrow (as on "More precise on some sites"), not the browser's triangle */
+.advanced summary::before {
+  content: "";
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin: 0 0.15rem;
+  border-right: 2px solid var(--ink-2);
+  border-bottom: 2px solid var(--ink-2);
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease);
+}
+
+.advanced[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.advanced summary:hover {
+  color: var(--accent);
 }
 
 .advanced[open] summary {
@@ -2165,4 +2194,61 @@ details.paste summary {
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: var(--shadow);
+}
+
+/* ---------- Settings: spacing rhythm (0.2.11) ---------- */
+
+/* a label belongs to its field, a field is set apart from the one before it: more room above a label than below it */
+.section .formrow {
+  gap: 1.35rem;
+}
+
+/* the list heading of the model choices sat on its first row */
+.options > legend {
+  padding: 0 0 0.65rem;
+}
+
+.options > legend h2 {
+  margin: 0;
+}
+
+/* "At most, per film" belongs to the switch above it: under the switch's text, set off from its explanation */
+.autotr > .sw {
+  border-bottom: 0;
+  padding-bottom: 0.35rem;
+}
+
+.autotr > .field {
+  margin: 0.75rem 0 0 2.5rem;
+}
+
+/* the extension card: every line starts at the card's own inset */
+.extstatus,
+.extfolder {
+  margin-top: 0;
+  margin-bottom: 0.9rem;
+}
+
+/* Recent in a narrow window: the film's name gets the line, its state goes under it (a long state, as in Greek, used to
+   leave the name three letters and an ellipsis) */
+@media (max-width: 42rem) {
+  .recent li a {
+    flex-wrap: wrap;
+    row-gap: 0.15rem;
+  }
+
+  .recent .t {
+    flex: 1 1 calc(100% - 2.2rem);
+  }
+
+  .recent .m {
+    flex: 1 1 100%;
+    padding-left: 1.7rem;
+  }
+}
+
+/* a switch that ends a section has the section's own line under it: not two lines */
+.section > .sw:last-child,
+.advanced > .sw:last-child {
+  border-bottom: 0;
 }
