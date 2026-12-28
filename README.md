@@ -1,12 +1,48 @@
 # Subtitly
 
-**Subtitles for any video, in your language.** Subtitly is a free desktop app for Windows and Linux. Give it a video
-file, a link or a web page, and it puts subtitles on it: subtitles that already exist when it can find them (free), or
-new ones it makes from the sound or translates into your language with AI, using your own
-[OpenRouter](https://openrouter.ai) account. The result is a normal `.srt` file next to your video (or shown over the
-web page), never burned into the picture.
+**Watch anything in your own language.** Subtitly puts subtitles on any video: a file, a link, or whatever is playing in
+your browser. Free and open source, for Windows and Linux.
 
-![The first-run setup of Subtitly](docs/images/setup-welcome.png)
+![A film plays without subtitles. One click on Subtitly's card, and the line appears in Spanish, Japanese, Bulgarian, Persian and Greek.](docs/images/hero.webp)
+
+<sub>Film: [Tears of Steel](https://mango.blender.org), (CC) Blender Foundation, CC BY 3.0; one shot, slowed down, with subtitles added.</sub>
+
+[**Download for Windows**](https://github.com/PreskoBB/subtitly/releases/latest/download/Subtitly-Setup.exe) ·
+[**Download for Linux**](https://github.com/PreskoBB/subtitly/releases/latest/download/Subtitly-x86_64.AppImage) ·
+[What changed](CHANGELOG.md) · [Report a problem](https://github.com/PreskoBB/subtitly/issues)
+
+## Why I made it
+
+In October I wanted to show my father a YouTube video about AI, on our TV. He doesn't know English that well, so it needed
+Bulgarian subtitles. I had an AI agent make them for that one video, and then again at twice the size, because he couldn't
+read them.
+
+That same evening I started Subtitly, so nobody has to do that by hand. It isn't only for Bulgarian and it isn't only for
+my father: you pick your language once, and it works for whatever you watch.
+
+## What makes it different
+
+- **It looks before it makes.** Subtitles that already exist are found first, and that is free. AI runs only when there are
+  none in your language.
+- **You see the price first.** Nothing paid starts without your yes, and a job never costs more than the most it told you.
+  Translating a 45-minute episode is about 3 cents.
+- **It works where you watch.** On Windows it puts subtitles over any browser or player, with no extension. It also works
+  from VLC, from a file and from a link.
+- **It cares about small languages.** The app itself speaks 16 languages, and old subtitle files in Bulgarian, Greek,
+  Polish, Turkish and many more are read with the right letters.
+- **No tracking, and no Subtitly account or server.** The search asks the subtitle sites by the video's name. The AI steps
+  send sound or text to OpenRouter, with your own key.
+
+## Is it looked after?
+
+Yes, by me, and people help. [@SmallyBoii](https://github.com/SmallyBoii) reported most of the bugs fixed in December and
+wrote [one of the fixes](https://github.com/PreskoBB/subtitly/pull/23); the way Persian and Arabic are told apart comes from
+[@alirexha](https://github.com/alirexha).
+
+I build it with a lot of help from AI, so I lean on tests: bugs that people report get a test that fails before the fix and
+passes after it. Every release is installed, upgraded and updated on a clean Windows machine, and built on Linux, before
+anyone gets it. If your language comes out wrong, please [tell me](https://github.com/PreskoBB/subtitly/issues). That is what
+I can't check myself.
 
 ## Download
 
@@ -30,6 +66,10 @@ The installer needs no administrator rights: it installs for your user only, int
 `%LOCALAPPDATA%\Programs\Subtitly`, and you remove it from Windows Settings > Apps.
 
 ## What it does
+
+![The first-run setup of Subtitly](docs/images/setup-welcome.png)
+
+The result is a normal `.srt` file next to your video (or shown over the web page), never burned into the picture.
 
 - **A file:** right-click a video in Explorer > *Make subtitles with Subtitly*, drag it into the window, or press **F9**
   in VLC (Subtitly adds a small helper to VLC if you want it, and loads the finished subtitles into the playing film).
